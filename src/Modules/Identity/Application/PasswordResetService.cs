@@ -13,6 +13,7 @@ namespace ChatServer.Modules.Identity.Application;
 internal sealed class PasswordResetService(
     IdentityDbContext db,
     PasswordHashing hashing,
+    SessionRevocations revocations,
     IEmailSender email,
     TimeProvider clock)
 {
@@ -94,10 +95,10 @@ internal sealed class PasswordResetService(
 
         var newHash = hashing.Hash(cleanPassword);
         await db.Users.Where(u => u.Id == record.UserId).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, newHash), ct);
-        await db.Sessions
-            .Where(s => s.UserId == record.UserId && s.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+        var revoked = await revocations.RevokeAsync(s => s.UserId == record.UserId, ct);
         await tx.CommitAsync(ct);
+
+        await revocations.AnnounceAsync(new UserId(record.UserId), revoked, ct);
         return Result.Ok();
     }
 }

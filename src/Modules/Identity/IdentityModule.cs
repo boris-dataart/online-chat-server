@@ -22,6 +22,7 @@ public static class IdentityModule
         services.AddSingleton<DevEmailOutbox>();
         services.AddScoped<IEmailSender, DevEmailSender>();
         services.AddScoped<AccountService>();
+        services.AddScoped<SessionRevocations>();
         services.AddScoped<SessionService>();
         services.AddScoped<PasswordResetService>();
 

@@ -14,7 +14,7 @@ internal sealed record SessionInfo(
     Guid Id, string? UserAgent, string? IpAddress, DateTimeOffset CreatedAt, DateTimeOffset LastSeenAt, bool IsPersistent, bool IsCurrent);
 
 /// <summary>Sign-in, sign-out and the Sessions screen (spec §2.1.3, §2.2.4, ADR-0005).</summary>
-internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashing, TimeProvider clock)
+internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashing, SessionRevocations revocations, TimeProvider clock)
 {
     /// <summary>Absolute lifetime. There is no inactivity timeout (INV-26).</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
@@ -60,10 +60,8 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
     /// <summary>INV-24: revokes this one session; the user's other sessions stay valid.</summary>
     public async Task SignOutAsync(UserId userId, SessionId sessionId, CancellationToken ct)
     {
-        var now = clock.GetUtcNow();
-        await db.Sessions
-            .Where(s => s.Id == sessionId.Value && s.UserId == userId.Value && s.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+        var revoked = await revocations.RevokeAsync(s => s.Id == sessionId.Value && s.UserId == userId.Value, ct);
+        await revocations.AnnounceAsync(userId, revoked, ct);
     }
 
     public async Task<IReadOnlyList<SessionInfo>> ListAsync(UserId userId, SessionId current, CancellationToken ct)
@@ -79,13 +77,13 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
     /// <summary>Someone else's or an unknown session is 404, so existence does not leak (INV-52).</summary>
     public async Task<Result<Unit>> RevokeAsync(UserId userId, Guid sessionId, CancellationToken ct)
     {
-        var now = clock.GetUtcNow();
-        var changed = await db.Sessions
-            .Where(s => s.Id == sessionId && s.UserId == userId.Value && s.RevokedAt == null && s.ExpiresAt > now)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+        var revoked = await revocations.RevokeAsync(s => s.Id == sessionId && s.UserId == userId.Value, ct);
+        if (revoked.Count == 0)
+        {
+            return Result.Fail<Unit>(new NotFoundError("identity.session_not_found", "Session not found."));
+        }
 
-        return changed == 0
-            ? Result.Fail<Unit>(new NotFoundError("identity.session_not_found", "Session not found."))
-            : Result.Ok();
+        await revocations.AnnounceAsync(userId, revoked, ct);
+        return Result.Ok();
     }
 }

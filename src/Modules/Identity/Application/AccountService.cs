@@ -18,6 +18,7 @@ internal sealed record AccountInfo(Guid UserId, string Username, string Email);
 internal sealed class AccountService(
     IdentityDbContext db,
     PasswordHashing hashing,
+    SessionRevocations revocations,
     IIntegrationEventPublisher events,
     TimeProvider clock,
     ILogger<AccountService> logger)
@@ -87,14 +88,15 @@ internal sealed class AccountService(
         user.PasswordHash = hashing.Hash(cleanNew);
 
         // One transaction: never a new password with the old sessions still alive (A-4).
-        await using var tx = await db.Database.BeginTransactionAsync(ct);
-        await db.SaveChangesAsync(ct);
+        IReadOnlyList<Guid> revoked;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            await db.SaveChangesAsync(ct);
+            revoked = await revocations.RevokeAsync(s => s.UserId == user.Id && s.Id != currentSession.Value, ct);
+            await tx.CommitAsync(ct);
+        }
 
-        var now = clock.GetUtcNow();
-        await db.Sessions
-            .Where(s => s.UserId == user.Id && s.Id != currentSession.Value && s.RevokedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
-        await tx.CommitAsync(ct);
+        await revocations.AnnounceAsync(userId, revoked, ct);
         return Result.Ok();
     }
 
@@ -110,7 +112,10 @@ internal sealed class AccountService(
             return WrongPassword();
         }
 
+        // The rows vanish with the user (FK cascade), so note which sessions were live to close their connections.
+        var liveSessions = await revocations.ActiveIdsAsync(s => s.UserId == userId.Value, ct);
         await db.Users.Where(u => u.Id == userId.Value).ExecuteDeleteAsync(ct);
+        await revocations.AnnounceAsync(userId, liveSessions, ct);
 
         // The account is already gone, so a handler failure must not turn this into a 500 the caller would retry
         // (the retry could only say "wrong password"). Phase 1 cross-module cleanup is best-effort until the
