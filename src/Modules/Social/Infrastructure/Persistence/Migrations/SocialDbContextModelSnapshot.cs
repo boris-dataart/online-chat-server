@@ -16,7 +16,7 @@ partial class SocialDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210200920_InitialSchema";
+    public override string LastMigrationId => "20261210212816_FriendRequestPairUnique";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -48,6 +48,18 @@ partial class SocialDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("character varying(500)")
                     .HasColumnName("message");
 
+                b.Property<Guid>("PairHigh")
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("uuid")
+                    .HasColumnName("pair_high")
+                    .HasComputedColumnSql("greatest(from_user_id, to_user_id)", true);
+
+                b.Property<Guid>("PairLow")
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("uuid")
+                    .HasColumnName("pair_low")
+                    .HasComputedColumnSql("least(from_user_id, to_user_id)", true);
+
                 b.Property<Guid>("ToUserId")
                     .HasColumnType("uuid")
                     .HasColumnName("to_user_id");
@@ -61,6 +73,10 @@ partial class SocialDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("FromUserId", "ToUserId")
                     .IsUnique()
                     .HasDatabaseName("ix_friend_requests_from_user_id_to_user_id");
+
+                b.HasIndex("PairLow", "PairHigh")
+                    .IsUnique()
+                    .HasDatabaseName("ix_friend_requests_pair_low_pair_high");
 
                 b.ToTable("friend_requests", "social", t =>
                     {

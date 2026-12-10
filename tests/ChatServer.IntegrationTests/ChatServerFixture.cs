@@ -90,7 +90,8 @@ public sealed class ChatServerFixture : IAsyncLifetime
     {
         var userId = Guid.CreateVersion7();
         var sessionId = Guid.CreateVersion7();
-        var name = "u" + userId.ToString("N")[..12];
+        // Take the random tail: the head of a v7 GUID is a millisecond timestamp and collides under parallel tests.
+        var name = "u" + userId.ToString("N")[^12..];
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
         await ExecuteAsync(

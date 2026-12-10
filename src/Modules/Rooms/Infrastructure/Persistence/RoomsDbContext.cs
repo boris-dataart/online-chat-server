@@ -21,6 +21,7 @@ internal sealed class RoomsDbContext(DbContextOptions<RoomsDbContext> options) :
 
         modelBuilder.Entity<Room>(b =>
         {
+            b.ToTable(t => t.HasCheckConstraint("ck_rooms_visibility", "visibility IN (1, 2)"));
             b.HasKey(r => r.Id);
             b.Property(r => r.Name).HasMaxLength(Limits.MaxRoomNameLength);
             b.Property(r => r.NormalizedName).HasMaxLength(Limits.MaxRoomNameLength);

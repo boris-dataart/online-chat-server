@@ -15,6 +15,7 @@ public static class SocialModule
     {
         services.AddModuleDbContext<SocialDbContext>(ModuleSchemas.Social);
         services.AddScoped<IDirectChatPolicy, DirectChatPolicy>();
+        services.AddScoped<SocialService>();
         return services;
     }
 }
