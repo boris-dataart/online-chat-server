@@ -18,6 +18,14 @@ public static class IdentityModule
         services.AddModuleDbContext<IdentityDbContext>(ModuleSchemas.Identity);
         services.AddScoped<IUserDirectory, UserDirectory>();
 
+        services.AddSingleton<PasswordHashing>();
+        services.AddSingleton<DevEmailOutbox>();
+        services.AddScoped<IEmailSender, DevEmailSender>();
+        services.AddScoped<AccountService>();
+        services.AddScoped<SessionRevocations>();
+        services.AddScoped<SessionService>();
+        services.AddScoped<PasswordResetService>();
+
         services
             .AddAuthentication(SessionAuthentication.Scheme)
             .AddScheme<AuthenticationSchemeOptions, SessionAuthenticationHandler>(SessionAuthentication.Scheme, _ => { });
