@@ -34,6 +34,12 @@ dotnet ef migrations add <Name> --project src/Modules/<Module>/ChatServer.Module
 
 `dotnet tool restore` installs the pinned `dotnet-ef`. The SDK is pinned in `global.json`. Tests run on Microsoft.Testing.Platform.
 
+CI (`.github/workflows/ci.yml`) runs on every PR and on pushes to `main`:
+- `build-and-test`: Release build, then unit, arch and integration tests, then the load-harness dry run.
+- `compose-smoke`: `docker compose up --wait` with no `.env`, probes `/health/ready`, and checks the six schemas.
+
+Keep the workflow's commands in step with the ones above.
+
 ## Layout
 
 ```
