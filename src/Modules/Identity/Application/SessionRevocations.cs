@@ -34,28 +34,31 @@ internal sealed class SessionRevocations(
         return ids;
     }
 
-    /// <summary>Ids of matching sessions that are active now, without changing them.</summary>
+    /// <summary>
+    /// Ids of matching sessions that are not revoked, without changing them. Expired ones are included: a connection
+    /// opened before the session expired may still be open.
+    /// </summary>
     public async Task<List<Guid>> ActiveIdsAsync(Expression<Func<Session, bool>> filter, CancellationToken ct)
     {
-        var now = clock.GetUtcNow();
         return await db.Sessions.AsNoTracking()
             .Where(filter)
-            .Where(s => s.RevokedAt == null && s.ExpiresAt > now)
+            .Where(s => s.RevokedAt == null)
             .Select(s => s.Id)
             .ToListAsync(ct);
     }
 
     /// <summary>
     /// Announces revoked sessions. The database change is already committed, so a failing listener is logged and
-    /// never turns the caller's successful request into an error.
+    /// never turns the caller's successful request into an error. It deliberately takes no cancellation token: a
+    /// client that disconnects after the commit must not leave the session's open connections running.
     /// </summary>
-    public async Task AnnounceAsync(UserId userId, IEnumerable<Guid> sessionIds, CancellationToken ct)
+    public async Task AnnounceAsync(UserId userId, IEnumerable<Guid> sessionIds)
     {
         foreach (var id in sessionIds)
         {
             try
             {
-                await events.PublishAsync(new SessionRevoked(userId, new SessionId(id)), ct);
+                await events.PublishAsync(new SessionRevoked(userId, new SessionId(id)), CancellationToken.None);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

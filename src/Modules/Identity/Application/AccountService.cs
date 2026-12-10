@@ -96,7 +96,7 @@ internal sealed class AccountService(
             await tx.CommitAsync(ct);
         }
 
-        await revocations.AnnounceAsync(userId, revoked, ct);
+        await revocations.AnnounceAsync(userId, revoked);
         return Result.Ok();
     }
 
@@ -115,14 +115,15 @@ internal sealed class AccountService(
         // The rows vanish with the user (FK cascade), so note which sessions were live to close their connections.
         var liveSessions = await revocations.ActiveIdsAsync(s => s.UserId == userId.Value, ct);
         await db.Users.Where(u => u.Id == userId.Value).ExecuteDeleteAsync(ct);
-        await revocations.AnnounceAsync(userId, liveSessions, ct);
+        await revocations.AnnounceAsync(userId, liveSessions);
 
         // The account is already gone, so a handler failure must not turn this into a 500 the caller would retry
         // (the retry could only say "wrong password"). Phase 1 cross-module cleanup is best-effort until the
-        // outbox lands (ADR-0006); the failure is logged loudly instead.
+        // outbox lands (ADR-0006); the failure is logged loudly instead. The publish takes no request token: a client
+        // that disconnects after the delete must not strand the user's rooms, messages and files (INV-25, INV-70).
         try
         {
-            await events.PublishAsync(new UserDeleted(userId), ct);
+            await events.PublishAsync(new UserDeleted(userId), CancellationToken.None);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

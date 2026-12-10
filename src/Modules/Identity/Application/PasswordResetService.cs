@@ -98,7 +98,7 @@ internal sealed class PasswordResetService(
         var revoked = await revocations.RevokeAsync(s => s.UserId == record.UserId, ct);
         await tx.CommitAsync(ct);
 
-        await revocations.AnnounceAsync(new UserId(record.UserId), revoked, ct);
+        await revocations.AnnounceAsync(new UserId(record.UserId), revoked);
         return Result.Ok();
     }
 }

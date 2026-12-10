@@ -63,4 +63,41 @@ public sealed class HubSessionRegistryTests
 
         Assert.Equal(0, aborts);
     }
+
+    [Fact]
+    public void INV24_a_throwing_abort_does_not_leave_the_sessions_other_connections_open()
+    {
+        var registry = new HubSessionRegistry(_clock);
+        var session = Guid.NewGuid();
+        var aborted = new List<string>();
+        registry.Register(session, "bad", () => throw new InvalidOperationException("boom"));
+        registry.Register(session, "good1", () => aborted.Add("good1"));
+        registry.Register(session, "good2", () => aborted.Add("good2"));
+
+        registry.Revoke(session);
+
+        Assert.Equal(["good1", "good2"], aborted.Order());
+    }
+
+    [Fact]
+    public async Task INV24_concurrent_register_and_unregister_never_orphan_a_connection()
+    {
+        // A tab closing while another opens on the same session used to be able to drop the new connection from the
+        // registry, so a later revoke could not find it.
+        for (var round = 0; round < 200; round++)
+        {
+            var registry = new HubSessionRegistry(_clock);
+            var session = Guid.NewGuid();
+            var aborted = 0;
+            registry.Register(session, "closing", () => { });
+
+            var register = Task.Run(() => registry.Register(session, "opening", () => Interlocked.Increment(ref aborted)), TestContext.Current.CancellationToken);
+            var unregister = Task.Run(() => registry.Unregister(session, "closing"), TestContext.Current.CancellationToken);
+            await Task.WhenAll(register, unregister);
+
+            registry.Revoke(session);
+
+            Assert.Equal(1, aborted);
+        }
+    }
 }
