@@ -35,6 +35,7 @@ public sealed class ChatServerFixture : IAsyncLifetime
             b.UseEnvironment("Testing");
             b.UseSetting("ConnectionStrings:Chat", ConnectionString);
             b.UseSetting("Attachments:RootPath", AttachmentRoot);
+            b.ConfigureServices(s => Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, LoopbackRemoteIpStartupFilter>(s));
         });
 
         // Force startup (and therefore migrations) once.

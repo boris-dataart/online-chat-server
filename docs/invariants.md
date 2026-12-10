@@ -32,15 +32,15 @@ Limits are checked on the server and never trusted from the client. Configuratio
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-20 | Email is unique (case-insensitive). | §2.1.2 | DB unique `normalized_email` |
-| INV-21 | Username is unique (case-insensitive). | §2.1.2 | DB unique `normalized_username` |
-| INV-22 | Username is **immutable** after registration. | §2.1.2 | Domain: `User.Username` is init-only |
-| INV-23 | Passwords are stored only as salted hashes. | §2.1.4 | Domain *(Phase 2)*: ASP.NET Core `PasswordHasher` |
+| INV-20 | Email is unique (case-insensitive). | §2.1.2 | DB unique `normalized_email` (Int `INV20_*`) |
+| INV-21 | Username is unique (case-insensitive). | §2.1.2 | DB unique `normalized_username` (Int `INV21_*`) |
+| INV-22 | Username is **immutable** after registration. | §2.1.2 | Domain: `User.Username` is init-only (Unit `INV22_*`) |
+| INV-23 | Passwords are stored only as salted hashes. | §2.1.4 | `PasswordHashing` (ASP.NET Core `PasswordHasher`); Unit `INV23_*`, Int `INV23_*` |
 | INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005); Int `INV24_*` |
-| INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | Domain *(Phase 2)*: `UserDeleted` event |
-| INV-26 | No automatic logout due to inactivity. | §3.5 | Sessions have an absolute expiry only |
-| INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent` *(Phase 2 sign-in)* |
-| INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `sessions.user_agent`, `ip_address` *(Phase 2)* |
+| INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | `AccountService.DeleteAsync` → `UserDeleted` → Rooms/Social `UserDeletedHandler` (Int `INV25_INV70_*`, `A1_*`) |
+| INV-26 | No automatic logout due to inactivity. | §3.5 | Sessions have an absolute expiry only (Unit `INV26_*`, Int `INV26_*`) |
+| INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent`, cookie `Expires` set only when persistent (Int `INV27_*`) |
+| INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `GET /api/identity/sessions`, `DELETE /api/identity/sessions/{id}` (Int `INV28_*`, `INV52_*`) |
 
 ## Presence (spec §2.2)
 
@@ -105,3 +105,4 @@ Limits are checked on the server and never trusted from the client. Configuratio
 - **A-1.** On account deletion, the user's messages in rooms they did **not** own, and in DMs, are kept. The author shows as a deleted user, because `author_id` has no FK and the directory lookup returns nothing. This keeps the other participants' history intact.
 - **A-2.** Unfriending without a ban makes an existing DM read-only (`NotFriends` → `ReadOnly`), consistent with INV-42.
 - **A-3.** Deleted messages are hard-deleted (§2.5.5: "not required to be recoverable").
+- **A-4.** A password reset revokes every session of the user, so anyone holding a stolen session is signed out. A password *change* revokes all sessions except the current one.

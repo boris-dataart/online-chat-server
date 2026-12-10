@@ -28,5 +28,25 @@ internal sealed class Session
 
     public DateTimeOffset? RevokedAt { get; set; }
 
+    public static Session Start(
+        Guid userId, byte[] tokenHash, string? userAgent, string? ipAddress, bool persistent, DateTimeOffset now, TimeSpan lifetime) => new()
+    {
+        Id = Guid.CreateVersion7(),
+        UserId = userId,
+        TokenHash = tokenHash,
+        UserAgent = Truncate(userAgent, 512),
+        IpAddress = Truncate(ipAddress, 64),
+        IsPersistent = persistent,
+        CreatedAt = now,
+        LastSeenAt = now,
+        ExpiresAt = now + lifetime,
+    };
+
+    /// <summary>Revokes this session only. Calling it again keeps the first revocation time.</summary>
+    public void Revoke(DateTimeOffset now) => RevokedAt ??= now;
+
+    private static string? Truncate(string? value, int max)
+        => value is null || value.Length <= max ? value : value[..max];
+
     public bool IsActive(DateTimeOffset now) => RevokedAt is null && ExpiresAt > now;
 }
