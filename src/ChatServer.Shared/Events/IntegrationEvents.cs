@@ -1,0 +1,42 @@
+using ChatServer.Shared.Primitives;
+
+namespace ChatServer.Shared.Events;
+
+/// <summary>Marker for facts one module publishes and others react to (ADR-0006).</summary>
+public interface IIntegrationEvent
+{
+    Guid EventId { get; }
+
+    DateTimeOffset OccurredAt { get; }
+}
+
+public abstract record IntegrationEvent : IIntegrationEvent
+{
+    public Guid EventId { get; init; } = Guid.CreateVersion7();
+
+    public DateTimeOffset OccurredAt { get; init; } = DateTimeOffset.UtcNow;
+}
+
+/// <summary>Identity: account removed (INV-25). Rooms deletes owned rooms and memberships; Social drops relations.</summary>
+public sealed record UserDeleted(UserId UserId) : IntegrationEvent;
+
+/// <summary>Rooms: room deleted (INV-70). Messaging deletes the room conversation and its messages.</summary>
+public sealed record RoomDeleted(RoomId RoomId) : IntegrationEvent;
+
+/// <summary>Messaging: conversation and its messages deleted. Attachments purges rows, then files (INV-54).</summary>
+public sealed record ConversationDeleted(ConversationId ConversationId) : IntegrationEvent;
+
+/// <summary>Rooms: a member left, was removed (= banned, INV-65) or the room was deleted. Hub drops the group subscription.</summary>
+public sealed record RoomMemberRemoved(RoomId RoomId, UserId UserId, UserId? RemovedBy, bool Banned) : IntegrationEvent;
+
+/// <summary>Social: user-to-user ban (INV-41). Messaging freezes the DM conversation.</summary>
+public sealed record UserBanned(UserId BannedBy, UserId BannedUser) : IntegrationEvent;
+
+/// <summary>Social: friendship ended by removal or ban.</summary>
+public sealed record FriendshipEnded(UserId A, UserId B) : IntegrationEvent;
+
+/// <summary>Messaging: a message was persisted and is ready for fan-out (INV-03).</summary>
+public sealed record MessagePosted(ConversationId ConversationId, MessageId MessageId, UserId AuthorId) : IntegrationEvent;
+
+/// <summary>Presence: a user's aggregated status changed (INV-04).</summary>
+public sealed record PresenceChanged(UserId UserId, PresenceStatus Status) : IntegrationEvent;

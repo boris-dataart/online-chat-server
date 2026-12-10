@@ -1,0 +1,27 @@
+<Project>
+  <!--
+    Shared build settings for every project in the repo.
+    C# 15 is pinned explicitly: Shared/Results relies on `union` declarations (ADR-0002).
+  -->
+  <PropertyGroup>
+    <TargetFramework>net11.0</TargetFramework>
+    <LangVersion>15</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <!-- Non-exhaustive switches over unions/enums are build errors, not warnings. -->
+    <WarningsAsErrors>$(WarningsAsErrors);CS8509;CS8524;nullable</WarningsAsErrors>
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+
+    <ManagePackageVersionsCentrally>true</ManagePackageVersionsCentrally>
+    <RootNamespace>$(MSBuildProjectName)</RootNamespace>
+  </PropertyGroup>
+
+  <ItemGroup Condition="$(MSBuildProjectDirectory.Contains('/src/')) Or $(MSBuildProjectDirectory.Contains('\src\'))">
+    <InternalsVisibleTo Include="ChatServer.UnitTests" />
+    <InternalsVisibleTo Include="ChatServer.ArchTests" />
+    <InternalsVisibleTo Include="ChatServer.IntegrationTests" />
+  </ItemGroup>
+</Project>

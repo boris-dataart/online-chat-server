@@ -1,0 +1,20 @@
+using ChatServer.Modules.Rooms.Application;
+using ChatServer.Modules.Rooms.Infrastructure.Persistence;
+using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Modules;
+using ChatServer.Shared.Persistence;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ChatServer.Modules.Rooms;
+
+/// <summary>Rooms: catalog, membership, roles, bans, invitations. Owns schema <c>rooms</c>.</summary>
+public static class RoomsModule
+{
+    public static IServiceCollection AddRoomsModule(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddModuleDbContext<RoomsDbContext>(ModuleSchemas.Rooms);
+        services.AddScoped<IRoomAccessQuery, RoomAccessQuery>();
+        return services;
+    }
+}

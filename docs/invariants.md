@@ -1,0 +1,107 @@
+# Invariants
+
+Rules the system must never break. Every entry has the rule, its source in [`spec.md`](spec.md),
+and where it is enforced. Tests that guard an invariant put its id in the test name (for example
+`INV31_afk_only_when_all_tabs_idle`), so `grep -r INV31 tests/` finds them.
+
+**Enforcement legend:** **DB**: PostgreSQL constraint or index · **Domain**: module code ·
+**Unit / Arch / Int / Load**: `ChatServer.UnitTests` / `ArchTests` / `IntegrationTests` / `LoadTests` ·
+*Phase 2*: rule is recorded now and its enforcement lands with the feature.
+
+## Capacity and performance (spec §1, §3.1, §3.2)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-01 | Supports **300** simultaneously connected users on a single instance. | §1, §3.1 | Load `ConnectStorm` |
+| INV-02 | A room holds **≤ 1,000** participants. Users may join unlimited rooms. Sizing basis: about 20 rooms and 50 contacts per user. | §3.1 | `Limits.MaxRoomParticipants`; Domain *(Phase 2)*; Load `RoomFanout` |
+| INV-03 | A sent message reaches connected recipients within **3 s** (p95). | §3.2 | Load `RoomFanout` |
+| INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); Load `PresenceFlip` |
+| INV-05 | Rooms with **≥ 10,000** messages stay usable. History is read with keyset paging on `(conversation_id, id DESC)`, never `OFFSET`. | §3.2, §3.3 | DB index on `messaging.messages`; Load `HistoryScroll` |
+
+## Size limits (spec §2.5.2, §3.4)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-10 | Message text is **≤ 3 KB = 3,072 bytes of UTF-8** (bytes, not characters). | §2.5.2 | DB `ck_messages_text_max_bytes` (Int `INV10_*`); Domain *(Phase 2)* |
+| INV-11 | Image attachments are **≤ 3 MB** (3,145,728 bytes). | §3.4 | DB `ck_attachments_size_by_kind` (Int); options validator (Unit) |
+| INV-12 | File attachments are **≤ 20 MB** (20,971,520 bytes). The request body is capped at 21 MB. | §3.4 | DB `ck_attachments_size_by_kind` (Int); options validator (Unit); Kestrel limit |
+
+Limits are checked on the server and never trusted from the client. Configuration may lower a limit but never raise it past the spec.
+
+## Identity and sessions (spec §2.1, §2.2.4, §3.5)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-20 | Email is unique (case-insensitive). | §2.1.2 | DB unique `normalized_email` |
+| INV-21 | Username is unique (case-insensitive). | §2.1.2 | DB unique `normalized_username` |
+| INV-22 | Username is **immutable** after registration. | §2.1.2 | Domain: `User.Username` is init-only |
+| INV-23 | Passwords are stored only as salted hashes. | §2.1.4 | Domain *(Phase 2)*: ASP.NET Core `PasswordHasher` |
+| INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005); Int `INV24_*` |
+| INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | Domain *(Phase 2)*: `UserDeleted` event |
+| INV-26 | No automatic logout due to inactivity. | §3.5 | Sessions have an absolute expiry only |
+| INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent` *(Phase 2 sign-in)* |
+| INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `sessions.user_agent`, `ip_address` *(Phase 2)* |
+
+## Presence (spec §2.2)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-30 | **Online** if at least one open tab had interaction within the last minute. | §2.2.2, §2.2.3 | `PresenceTracker` (Unit `INV30_*`) |
+| INV-31 | **AFK** only when **every** open tab has been idle for **more than 1 minute** (exactly 60 s idle is still online). | §2.2.2, §2.2.3 | `PresenceTracker` (Unit `INV31_*`) |
+| INV-32 | **Offline** only when no tabs (connections) remain. | §2.2.3, §5 | `PresenceTracker` (Unit `INV32_*`, Int hub lifecycle) |
+
+## Contacts and personal messages (spec §2.3)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-40 | A friendship exists only after the recipient confirms. Requests may carry optional text. | §2.3.2–2.3.3 | Domain *(Phase 2)* |
+| INV-41 | **User-to-user ban:** the banned user cannot contact the banner. The friendship ends. Existing DM history **stays visible but is frozen** (read-only). | §2.3.5, §5 | `DirectChatPolicy` → `Frozen`; `ConversationAccessQuery` → `ReadOnly` |
+| INV-42 | Personal messages may be sent only if the users are **friends and neither has banned the other**. | §2.3.6 | `DirectChatPolicy`; `ConversationAccessQuery` |
+| INV-43 | Personal dialogs have exactly two fixed participants and no admins. | §2.5.1 | DB `ck_conversations_shape` (canonical ordered pair) |
+
+## Attachments (spec §2.6, §3.4)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-50 | The original file name is preserved as metadata only. It is never used as a storage path. | §2.6.3 | `attachments.original_file_name`; opaque `storage_key` (Unit key tests) |
+| INV-51 | A download is served only to **current** room members, or to the two participants of a DM. | §2.6.4 | `AttachmentAccessGuard` → `IConversationAccessQuery` |
+| INV-52 | **Fail-closed:** any error or unknown in the access check means deny, and the response is 404 so existence isn't leaked. `ConversationAccess` defaults to `Denied`. | §2.6.4, §3.6 | `GetAccessOrDenyAsync` (Unit `INV52_*`, Int `INV52_*`) |
+| INV-53 | An uploaded file stays stored after its uploader loses access to the room. Only the access is lost. | §2.4.8, §2.6.5, §5 | No delete on membership change |
+| INV-54 | **DB before disk:** when a conversation is deleted, its attachment rows are deleted and committed **before** the files. A crash can leave orphan files, never rows pointing at missing files. | §2.4.6, §3.6 | `ConversationDeletedHandler` (Int `INV70_INV54_*`) |
+
+## Rooms (spec §2.4)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-60 | Room names are unique (case-insensitive). | §2.4.2, §5 | DB unique `normalized_name` (Int `INV60_*`) |
+| INV-61 | Every room has exactly one owner. | §2.4.7 | DB `ux_room_members_single_owner` (Int `INV61_*`) |
+| INV-62 | The owner is always an admin and can never lose admin rights. | §2.4.7 | Role `Owner` ⊃ `Admin`; Domain *(Phase 2)* |
+| INV-63 | **The owner cannot leave their own room.** The owner can only delete it. | §2.4.5 | Domain *(Phase 2)*: `ConflictError` |
+| INV-64 | Admins may delete messages, remove or ban members, view bans and who issued them, unban, and remove admin rights from other admins **except the owner**. The owner may do all of that plus remove any admin or member and delete the room. | §2.4.7 | Domain *(Phase 2)* |
+| INV-65 | **Removal by an admin is a ban.** The user is removed, and a `room_bans` row records `banned_by` (required) and `banned_at`. | §2.4.8 | DB `banned_by NOT NULL` (Int `INV65_*`) |
+| INV-66 | A banned user cannot join or rejoin until removed from the ban list. A ban outranks any stale membership. | §2.4.3, §2.4.8 | `RoomAccessQuery` returns `None` when banned |
+| INV-67 | Private rooms never appear in the public catalog. They can be joined only by invitation. | §2.4.4, §2.4.9 | Domain *(Phase 2)* |
+| INV-68 | Losing room access means losing its messages, files and images in the UI and API immediately. | §2.4.8, §5 | `ConversationAccessQuery` (live check on every read/join) |
+| INV-70 | **Deleting a room** permanently deletes all its messages and all its files and images. | §2.4.6, §5 | `RoomDeleted` → Messaging → `ConversationDeleted` → Attachments (Int `INV70_*`) |
+
+## Messaging (spec §2.5)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-80 | Messages are persisted and shown in chronological order. The `bigint` identity is the ordering key. | §2.5.6 | DB identity + index |
+| INV-81 | Edited messages carry an "edited" indicator (`edited_at` is set). Only the author may edit. | §2.5.4 | Domain *(Phase 2)* |
+| INV-82 | A message may be deleted by its author, or by room admins in room chats only. DMs have no admins. | §2.5.5 | Domain *(Phase 2)* |
+| INV-83 | Messages to offline users are persisted and delivered the next time they open the app. | §2.5.6, §5 | Persistence before fan-out *(Phase 2)* |
+| INV-84 | A reply references a message in the same conversation. If that message is deleted, the reply keeps its text and loses the quote. | §2.5.3 | DB FK `reply_to_id ON DELETE SET NULL` |
+
+## Deployment (spec §7)
+
+| ID | Rule | Spec | Enforced by |
+|---|---|---|---|
+| INV-90 | `docker compose up` in the repo root builds and runs the whole system **with no `.env` present**. | §7 | Every compose variable has a `${VAR:-default}` |
+
+## Recorded assumptions (spec is silent)
+
+- **A-1.** On account deletion, the user's messages in rooms they did **not** own, and in DMs, are kept. The author shows as a deleted user, because `author_id` has no FK and the directory lookup returns nothing. This keeps the other participants' history intact.
+- **A-2.** Unfriending without a ban makes an existing DM read-only (`NotFriends` → `ReadOnly`), consistent with INV-42.
+- **A-3.** Deleted messages are hard-deleted (§2.5.5: "not required to be recoverable").

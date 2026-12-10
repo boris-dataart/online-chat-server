@@ -1,0 +1,26 @@
+# --- Secrets / local config ---
+.env
+*.local.json
+appsettings.*.local.json
+
+# --- .NET build output ---
+bin/
+obj/
+artifacts/
+TestResults/
+*.user
+*.suo
+*.binlog
+
+# --- IDEs ---
+.vs/
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.DotSettings.user
+
+# --- Local runtime data (attachments, db dumps) ---
+/data/
+
+# --- OS ---
+.DS_Store

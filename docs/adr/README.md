@@ -1,0 +1,18 @@
+# Architecture Decision Records
+
+Short Nygard-style records (Context, Decision, Consequences). Add a new numbered file for each new decision.
+Don't rewrite an accepted ADR: supersede it with a new one and link the two.
+
+| # | Decision | Status |
+|---|---|---|
+| [0001](0001-modular-monolith-schema-per-module.md) | Modular monolith, one PostgreSQL schema per module | Accepted |
+| [0002](0002-dotnet11-csharp15-union-result.md) | .NET 11 / C# 15; railway-oriented `Result<T>` on `union` types | Accepted |
+| [0003](0003-fastendpoints-http-api.md) | FastEndpoints for HTTP; one `Error` → ProblemDetails mapping | Accepted |
+| [0004](0004-signalr-realtime-single-instance.md) | SignalR for realtime, single instance, no backplane | Accepted |
+| [0005](0005-server-side-sessions.md) | Server-side sessions with opaque cookie tokens | Accepted |
+| [0006](0006-module-communication.md) | Module communication: Shared contracts + integration events | Accepted |
+| [0007](0007-local-attachment-storage.md) | Local-disk attachments; DB-before-disk; fail-closed downloads | Accepted |
+| [0008](0008-in-memory-presence.md) | In-memory multi-tab presence with a sub-2 s sweep | Accepted |
+| [0009](0009-message-ids-and-paging.md) | `bigint` message ids, keyset paging; UUIDv7 elsewhere | Accepted |
+| [0010](0010-jabber-deferred.md) | Jabber/XMPP and federation deferred | Accepted |
+| [0011](0011-testing-strategy.md) | Testing strategy: ArchTests, Testcontainers, custom load harness | Accepted |

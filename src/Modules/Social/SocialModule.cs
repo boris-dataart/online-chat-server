@@ -1,0 +1,20 @@
+using ChatServer.Modules.Social.Application;
+using ChatServer.Modules.Social.Infrastructure.Persistence;
+using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Modules;
+using ChatServer.Shared.Persistence;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+namespace ChatServer.Modules.Social;
+
+/// <summary>Social: friend requests, friendships, user-to-user bans. Owns schema <c>social</c>.</summary>
+public static class SocialModule
+{
+    public static IServiceCollection AddSocialModule(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddModuleDbContext<SocialDbContext>(ModuleSchemas.Social);
+        services.AddScoped<IDirectChatPolicy, DirectChatPolicy>();
+        return services;
+    }
+}
