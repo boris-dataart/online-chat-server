@@ -1,0 +1,26 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(dotnet build*)",
+      "Bash(dotnet test tests/ChatServer.UnitTests*)",
+      "Bash(dotnet test tests/ChatServer.ArchTests*)",
+      "Bash(dotnet test tests/ChatServer.IntegrationTests*)",
+      "Bash(dotnet ef migrations*)",
+      "Bash(git status)",
+      "Bash(git diff*)",
+      "Bash(git log*)"
+    ]
+  },
+  "hooks": {
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "dotnet test tests/ChatServer.UnitTests --no-restore --verbosity quiet && dotnet test tests/ChatServer.ArchTests --no-restore --verbosity quiet"
+          }
+        ]
+      }
+    ]
+  }
+}
