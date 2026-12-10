@@ -16,7 +16,12 @@ public static class MessagingModule
     {
         services.AddModuleDbContext<MessagingDbContext>(ModuleSchemas.Messaging);
         services.AddScoped<IConversationAccessQuery, ConversationAccessQuery>();
+        services.AddScoped<MessageService>();
         services.AddScoped<IIntegrationEventHandler<RoomDeleted>, RoomDeletedHandler>();
+        services.AddScoped<IIntegrationEventHandler<RoomMemberRemoved>, RoomMemberRemovedHandler>();
+        services.AddScoped<DirectConversationStateNotifier>();
+        services.AddScoped<IIntegrationEventHandler<UserBanned>>(sp => sp.GetRequiredService<DirectConversationStateNotifier>());
+        services.AddScoped<IIntegrationEventHandler<FriendshipEnded>>(sp => sp.GetRequiredService<DirectConversationStateNotifier>());
         return services;
     }
 }

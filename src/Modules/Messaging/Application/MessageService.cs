@@ -1,0 +1,504 @@
+using ChatServer.Modules.Messaging.Domain;
+using ChatServer.Modules.Messaging.Infrastructure.Persistence;
+using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Errors;
+using ChatServer.Shared.Events;
+using ChatServer.Shared.Primitives;
+using ChatServer.Shared.Results;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Npgsql;
+
+namespace ChatServer.Modules.Messaging.Application;
+
+/// <summary>
+/// Use cases of the Messaging module. Every operation re-checks access live (INV-68) through the
+/// fail-closed query (INV-52) and persists before it fans out (INV-83).
+/// </summary>
+internal sealed partial class MessageService(
+    MessagingDbContext db,
+    IConversationAccessQuery access,
+    IRoomAccessQuery rooms,
+    IDirectChatPolicy directChats,
+    IUserDirectory users,
+    IAttachmentCatalog attachments,
+    IIntegrationEventPublisher events,
+    IRealtimeNotifier notifier,
+    TimeProvider clock,
+    ILogger<MessageService> logger)
+{
+    // --- conversations -------------------------------------------------------------------------
+
+    public async Task<Result<ConversationDto>> OpenDirectAsync(UserId me, UserId other, CancellationToken ct)
+    {
+        if (me == other)
+        {
+            return Result.Fail<ConversationDto>(new ValidationError("direct_with_self", "You cannot message yourself."));
+        }
+
+        if (await users.FindByIdAsync(other, ct) is null)
+        {
+            return Result.Fail<ConversationDto>(new NotFoundError("user_not_found", "User not found."));
+        }
+
+        var (low, high) = Conversation.Canonical(me.Value, other.Value);
+        var existing = await FindDirectAsync(low, high, ct);
+        if (existing is null)
+        {
+            var gate = await directChats.GetStateAsync(me, other, ct) switch
+            {
+                DirectChatState.Active => Result.Ok(),
+                // Frozen (ban) and NotFriends answer identically so a ban is not disclosed (INV-41, INV-42).
+                DirectChatState.Frozen or DirectChatState.NotFriends => Result.Fail<Unit>(
+                    new ForbiddenError("direct_chat_unavailable", "You cannot start a conversation with this user.")),
+                _ => Result.Fail<Unit>(new ForbiddenError("direct_chat_unavailable", "You cannot start a conversation with this user.")),
+            };
+            if (gate is Fail denied)
+            {
+                return denied;
+            }
+
+            if (Conversation.CreateDirect(me.Value, other.Value, clock.GetUtcNow()) is not Ok<Conversation> created)
+            {
+                return Result.Fail<ConversationDto>(new UnexpectedError("direct_create_failed", "Could not create the conversation."));
+            }
+
+            db.Conversations.Add(created.Value);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                existing = created.Value;
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                // Lost a race with the other participant: use their conversation.
+                db.ChangeTracker.Clear();
+                existing = await FindDirectAsync(low, high, ct);
+            }
+        }
+
+        return existing is null
+            ? Result.Fail<ConversationDto>(new UnexpectedError("direct_create_failed", "Could not open the conversation."))
+            : Result.Ok(await ToDtoAsync(existing, me, ct));
+    }
+
+    public async Task<Result<ConversationDto>> OpenRoomAsync(UserId me, RoomId roomId, CancellationToken ct)
+    {
+        var role = await GetRoleOrNoneAsync(roomId, me, ct);
+        if (role == RoomRole.None)
+        {
+            return Result.Fail<ConversationDto>(new NotFoundError("room_not_found", "Room not found."));
+        }
+
+        var conversation = await db.Conversations.AsNoTracking().SingleOrDefaultAsync(c => c.RoomId == roomId.Value, ct);
+        if (conversation is null)
+        {
+            var created = Conversation.CreateForRoom(roomId.Value, clock.GetUtcNow());
+            db.Conversations.Add(created);
+            try
+            {
+                await db.SaveChangesAsync(ct);
+                conversation = created;
+            }
+            catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+            {
+                db.ChangeTracker.Clear();
+                conversation = await db.Conversations.AsNoTracking().SingleAsync(c => c.RoomId == roomId.Value, ct);
+            }
+        }
+
+        return Result.Ok(await ToDtoAsync(conversation, me, ct));
+    }
+
+    // --- messages ------------------------------------------------------------------------------
+
+    public async Task<Result<MessageDto>> SendAsync(
+        UserId me, ConversationId conversationId, string? text, long? replyToId, IReadOnlyCollection<Guid> attachmentIds, CancellationToken ct)
+    {
+        var level = await access.GetAccessOrDenyAsync(conversationId, me, logger, ct);
+        if (AccessRules.RequireWrite(level) is Fail denied)
+        {
+            return denied;
+        }
+
+        var ids = attachmentIds.Distinct().Select(i => new AttachmentId(i)).ToList();
+        if (ids.Count > Limits.MaxAttachmentsPerMessage)
+        {
+            return Result.Fail<MessageDto>(new ValidationError(
+                "too_many_attachments", $"At most {Limits.MaxAttachmentsPerMessage} attachments per message."));
+        }
+
+        var bound = ids.Count == 0 ? [] : await attachments.GetUnboundAsync(conversationId, me, ids, ct);
+        if (bound.Count != ids.Count)
+        {
+            return Result.Fail<MessageDto>(new ValidationError(
+                "attachment_invalid", "An attachment is unknown, not yours, from another conversation, or already sent."));
+        }
+
+        var validated = MessageText.Validate(text, hasAttachments: ids.Count > 0);
+        if (validated is Fail invalid)
+        {
+            return invalid;
+        }
+
+        if (validated is not Ok<string?> valid)
+        {
+            return Result.Fail<MessageDto>(new UnexpectedError("validation_failed", "Message validation failed."));
+        }
+
+        if (replyToId is { } reply
+            && !await db.Messages.AnyAsync(m => m.Id == reply && m.ConversationId == conversationId.Value, ct))
+        {
+            return Result.Fail<MessageDto>(new ValidationError(
+                "reply_target_invalid", "A reply must reference a message in the same conversation."));
+        }
+
+        var message = new Message
+        {
+            ConversationId = conversationId.Value,
+            AuthorId = me.Value,
+            Text = valid.Value,
+            ReplyToId = replyToId,
+            CreatedAt = clock.GetUtcNow(),
+        };
+        db.Messages.Add(message);
+        try
+        {
+            await db.SaveChangesAsync(ct); // INV-83: persisted before anything is pushed.
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        {
+            // The reply target was deleted between the check and the insert.
+            db.ChangeTracker.Clear();
+            return Result.Fail<MessageDto>(new ValidationError(
+                "reply_target_invalid", "A reply must reference a message in the same conversation."));
+        }
+
+        var known = bound.Count == 0
+            ? null
+            : new Dictionary<long, IReadOnlyList<AttachmentInfo>> { [message.Id] = bound };
+        var dto = (await BuildAsync([message], conversationId, known, ct))[0];
+
+        await BestEffortAsync(
+            () => events.PublishAsync(new MessagePosted(conversationId, new MessageId(message.Id), me, ids), ct), "publish MessagePosted");
+        if (ids.Count > 0 && !await AttachmentsBoundAsync(conversationId, message.Id, ids.Count, ct))
+        {
+            // A concurrent send claimed an attachment, or binding failed: never leave a message that lost its files.
+            await db.Messages.Where(m => m.Id == message.Id).ExecuteDeleteAsync(CancellationToken.None);
+            return Result.Fail<MessageDto>(new ConflictError(
+                "attachment_conflict", "An attachment could not be attached to this message. Upload it again and retry."));
+        }
+
+        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessagePosted", dto, ct), "push MessagePosted");
+        await NotifyDirectPeerAsync(conversationId, me, message.Id, ct);
+        return Result.Ok(dto);
+    }
+
+    public async Task<Result<MessageDto>> EditAsync(
+        UserId me, ConversationId conversationId, long messageId, string? text, CancellationToken ct)
+    {
+        var level = await access.GetAccessOrDenyAsync(conversationId, me, logger, ct);
+        if (AccessRules.RequireWrite(level) is Fail denied)
+        {
+            return denied;
+        }
+
+        var message = await db.Messages.SingleOrDefaultAsync(m => m.Id == messageId && m.ConversationId == conversationId.Value, ct);
+        if (message is null)
+        {
+            return MessageNotFound<MessageDto>();
+        }
+
+        var hasAttachments = (await attachments.GetForMessagesAsync(conversationId, [new MessageId(messageId)], ct)).Count > 0;
+        if (message.Edit(me.Value, text, hasAttachments, clock.GetUtcNow()) is Fail rejected)
+        {
+            return rejected;
+        }
+
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return MessageNotFound<MessageDto>(); // deleted while we were editing
+        }
+
+        var dto = (await BuildAsync([message], conversationId, null, ct))[0];
+        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessageEdited", dto, ct), "push MessageEdited");
+        return Result.Ok(dto);
+    }
+
+    public async Task<Result<Unit>> DeleteAsync(UserId me, ConversationId conversationId, long messageId, CancellationToken ct)
+    {
+        var level = await access.GetAccessOrDenyAsync(conversationId, me, logger, ct);
+        if (AccessRules.RequireWrite(level) is Fail denied)
+        {
+            return denied;
+        }
+
+        var conversation = await db.Conversations.AsNoTracking().SingleOrDefaultAsync(c => c.Id == conversationId.Value, ct);
+        var message = await db.Messages.AsNoTracking()
+            .Where(m => m.Id == messageId && m.ConversationId == conversationId.Value)
+            .Select(m => new { m.AuthorId })
+            .SingleOrDefaultAsync(ct);
+        if (conversation is null || message is null)
+        {
+            return MessageNotFound<Unit>();
+        }
+
+        var role = conversation is { Kind: ConversationKind.Room, RoomId: { } roomId }
+            ? await GetRoleOrNoneAsync(new RoomId(roomId), me, ct)
+            : RoomRole.None;
+        if (MessagePolicy.AuthorizeDelete(me.Value, message.AuthorId, conversation.Kind, role) is Fail forbidden)
+        {
+            return forbidden;
+        }
+
+        // A-3: hard delete. Replies keep their text and lose the quote via ON DELETE SET NULL (INV-84).
+        if (await db.Messages.Where(m => m.Id == messageId).ExecuteDeleteAsync(ct) == 0)
+        {
+            return MessageNotFound<Unit>(); // a concurrent delete won; publish and push only once
+        }
+
+        await BestEffortAsync(
+            () => events.PublishAsync(new MessageDeleted(conversationId, new MessageId(messageId), me), ct), "publish MessageDeleted");
+        await BestEffortAsync(
+            () => notifier.ToConversationAsync(conversationId, "MessageDeleted", new MessageDeletedPush(conversationId.Value, messageId), ct),
+            "push MessageDeleted");
+        return Result.Ok();
+    }
+
+    public async Task<Result<HistoryDto>> HistoryAsync(
+        UserId me, ConversationId conversationId, long? before, int? limit, CancellationToken ct)
+    {
+        var level = await access.GetAccessOrDenyAsync(conversationId, me, logger, ct);
+        if (AccessRules.RequireRead(level) is Fail denied)
+        {
+            return denied;
+        }
+
+        var requested = HistoryPage.Create(before, limit);
+        if (requested is Fail badPage)
+        {
+            return badPage;
+        }
+
+        if (requested is not Ok<HistoryPage> page)
+        {
+            return Result.Fail<HistoryDto>(new UnexpectedError("invalid_page", "Invalid page request."));
+        }
+
+        // Keyset paging on (conversation_id, id DESC): never OFFSET (INV-05). One extra row tells us whether more exist.
+        var cursor = page.Value.Before;
+        var rows = await db.Messages.AsNoTracking()
+            .Where(m => m.ConversationId == conversationId.Value && (cursor == null || m.Id < cursor))
+            .OrderByDescending(m => m.Id)
+            .Take(page.Value.Limit + 1)
+            .ToListAsync(ct);
+
+        var hasMore = rows.Count > page.Value.Limit;
+        var pageRows = hasMore ? rows[..page.Value.Limit] : rows;
+        var dtos = await BuildAsync(pageRows, conversationId, null, ct);
+        return Result.Ok(new HistoryDto(dtos, hasMore ? pageRows[^1].Id : null));
+    }
+
+    // --- read markers --------------------------------------------------------------------------
+
+    public async Task<Result<Unit>> MarkReadAsync(UserId me, ConversationId conversationId, long lastReadMessageId, CancellationToken ct)
+    {
+        var level = await access.GetAccessOrDenyAsync(conversationId, me, logger, ct);
+        if (AccessRules.RequireRead(level) is Fail denied)
+        {
+            return denied;
+        }
+
+        if (!await db.Messages.AnyAsync(m => m.Id == lastReadMessageId && m.ConversationId == conversationId.Value, ct))
+        {
+            return Result.Fail<Unit>(new ValidationError("message_not_in_conversation", "That message is not in this conversation."));
+        }
+
+        var conversation = conversationId.Value;
+        var user = me.Value;
+        await db.Database.ExecuteSqlAsync(
+            $"""
+            INSERT INTO messaging.read_markers (conversation_id, user_id, last_read_message_id)
+            VALUES ({conversation}, {user}, {lastReadMessageId})
+            ON CONFLICT (conversation_id, user_id)
+            DO UPDATE SET last_read_message_id = GREATEST(messaging.read_markers.last_read_message_id, EXCLUDED.last_read_message_id)
+            """,
+            ct);
+        return Result.Ok();
+    }
+
+    /// <summary>
+    /// Unread counts (capped at 100 per conversation) for the user's DMs and every conversation they have a marker in.
+    /// Rooms the user never opened are not listed: Messaging has no membership contract to enumerate them.
+    /// </summary>
+    public async Task<UnreadDto> UnreadAsync(UserId me, CancellationToken ct)
+    {
+        var user = me.Value;
+        var markers = await db.ReadMarkers.AsNoTracking().Where(r => r.UserId == user)
+            .ToDictionaryAsync(r => r.ConversationId, r => r.LastReadMessageId, ct);
+        var directs = await db.Conversations.AsNoTracking()
+            .Where(c => c.Kind == ConversationKind.Direct && (c.DirectUserLowId == user || c.DirectUserHighId == user))
+            .Select(c => c.Id)
+            .ToListAsync(ct);
+
+        var items = new List<UnreadItemDto>();
+        foreach (var id in markers.Keys.Union(directs))
+        {
+            if (AccessRules.RequireRead(await access.GetAccessOrDenyAsync(new ConversationId(id), me, logger, ct)) is Fail)
+            {
+                continue;
+            }
+
+            var lastRead = markers.GetValueOrDefault(id);
+            var count = await db.Messages.AsNoTracking()
+                .Where(m => m.ConversationId == id && m.Id > lastRead && m.AuthorId != user)
+                .Take(100)
+                .CountAsync(ct);
+            if (count > 0)
+            {
+                items.Add(new UnreadItemDto(id, count));
+            }
+        }
+
+        return new UnreadDto(items);
+    }
+
+    // --- helpers -------------------------------------------------------------------------------
+
+    private async Task<bool> AttachmentsBoundAsync(ConversationId conversationId, long messageId, int expected, CancellationToken ct)
+        => (await attachments.GetForMessagesAsync(conversationId, [new MessageId(messageId)], ct)).Count == expected;
+
+    private async Task<Conversation?> FindDirectAsync(Guid low, Guid high, CancellationToken ct)
+        => await db.Conversations.AsNoTracking().SingleOrDefaultAsync(
+            c => c.Kind == ConversationKind.Direct && c.DirectUserLowId == low && c.DirectUserHighId == high, ct);
+
+    private async Task<RoomRole> GetRoleOrNoneAsync(RoomId roomId, UserId user, CancellationToken ct)
+    {
+        try
+        {
+            return await rooms.GetRoleAsync(roomId, user, ct);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // Fail closed: an unknown role is no role.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogRoleCheckFailed(logger, ex, roomId);
+            return RoomRole.None;
+        }
+    }
+
+    private async Task<ConversationDto> ToDtoAsync(Conversation conversation, UserId me, CancellationToken ct)
+    {
+        var level = await access.GetAccessOrDenyAsync(new ConversationId(conversation.Id), me, logger, ct);
+        var accessName = level switch
+        {
+            ConversationAccess.ReadWrite => "readwrite",
+            ConversationAccess.ReadOnly => "readonly",
+            _ => "none",
+        };
+        return new ConversationDto(
+            conversation.Id,
+            conversation.Kind == ConversationKind.Room ? "room" : "direct",
+            conversation.RoomId,
+            conversation.OtherParticipant(me.Value),
+            accessName);
+    }
+
+    private async Task<IReadOnlyList<MessageDto>> BuildAsync(
+        List<Message> messages,
+        ConversationId conversationId,
+        Dictionary<long, IReadOnlyList<AttachmentInfo>>? known,
+        CancellationToken ct)
+    {
+        if (messages.Count == 0)
+        {
+            return [];
+        }
+
+        var authorIds = messages.Select(m => new UserId(m.AuthorId)).Distinct().ToList();
+        var names = new Dictionary<UserId, UserSummary>();
+        foreach (var id in authorIds)
+        {
+            if (await users.FindByIdAsync(id, ct) is { } found)
+            {
+                names[id] = found;
+            }
+        }
+
+
+        var replyIds = messages.Where(m => m.ReplyToId is not null).Select(m => m.ReplyToId!.Value).Distinct().ToList();
+        var replies = replyIds.Count == 0
+            ? []
+            : await db.Messages.AsNoTracking()
+                .Where(m => replyIds.Contains(m.Id) && m.ConversationId == conversationId.Value)
+                .Select(m => new ReplyDto(m.Id, m.AuthorId, m.Text))
+                .ToDictionaryAsync(r => r.Id, ct);
+
+        var pending = known is null ? messages : messages.Where(m => !known.ContainsKey(m.Id)).ToList();
+        var loaded = pending.Count == 0
+            ? []
+            : (await attachments.GetForMessagesAsync(conversationId, [.. pending.Select(m => new MessageId(m.Id))], ct))
+                .Where(a => a.MessageId is not null)
+                .GroupBy(a => a.MessageId!.Value.Value)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<AttachmentInfo>)[.. g]);
+
+        return [.. messages.Select(m =>
+        {
+            var files = known?.GetValueOrDefault(m.Id) ?? loaded.GetValueOrDefault(m.Id) ?? [];
+            var author = names.TryGetValue(new UserId(m.AuthorId), out var summary) ? summary : UserSummary.Tombstone(new UserId(m.AuthorId));
+            return new MessageDto(
+                m.Id, m.ConversationId, m.AuthorId, author.Username, m.Text, m.CreatedAt, m.EditedAt,
+                m.ReplyToId is { } r ? replies.GetValueOrDefault(r) : null,
+                [.. files.Select(AttachmentDto.From)]);
+        })];
+    }
+
+    private async Task NotifyDirectPeerAsync(ConversationId conversationId, UserId author, long messageId, CancellationToken ct)
+    {
+        var conversation = await db.Conversations.AsNoTracking().SingleOrDefaultAsync(c => c.Id == conversationId.Value, ct);
+        if (conversation?.OtherParticipant(author.Value) is { } peer)
+        {
+            await BestEffortAsync(
+                () => notifier.ToUserAsync(
+                    new UserId(peer), "MessageNotification",
+                    new MessageNotificationPush(conversationId.Value, messageId, author.Value), ct),
+                "push MessageNotification");
+        }
+    }
+
+    /// <summary>The message is already committed; a failing push or handler must not turn the request into an error.</summary>
+    private async Task BestEffortAsync(Func<Task> action, string what)
+    {
+        try
+        {
+            await action();
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // Persisted data stays correct; delivery is retried by the next history load.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogSideEffectFailed(logger, ex, what);
+        }
+    }
+
+    private static Result<T> MessageNotFound<T>()
+        => Result.Fail<T>(new NotFoundError("message_not_found", "Message not found."));
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not {What} after the message was persisted")]
+    private static partial void LogSideEffectFailed(ILogger logger, Exception ex, string what);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Room role check failed for room {RoomId}; treating as no access")]
+    private static partial void LogRoleCheckFailed(ILogger logger, Exception ex, RoomId roomId);
+}

@@ -77,8 +77,8 @@ flowchart TB
 | Identity | `identity` | users, sessions, password_reset_tokens | `IUserDirectory`, session auth scheme | n/a |
 | Social | `social` | friend_requests, friendships, user_bans | `IDirectChatPolicy` | `IUserDirectory` *(P2)* |
 | Rooms | `rooms` | rooms, room_members, room_bans, room_invitations | `IRoomAccessQuery`; publishes `RoomDeleted`, `RoomMemberRemoved` | `UserDeleted` *(P2)* |
-| Messaging | `messaging` | conversations, messages, read_markers | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessagePosted` | `IRoomAccessQuery`, `IDirectChatPolicy`, `RoomDeleted` |
-| Attachments | `attachments` | attachments (+ files on the volume) | n/a | `IConversationAccessQuery`, `ConversationDeleted` |
-| Presence | `presence` (reserved, no tables) | in-memory tab map | `IPresenceTracker`; publishes `PresenceChanged` | n/a |
+| Messaging | `messaging` | conversations, messages, read_markers | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessagePosted`, `MessageDeleted` | `IRoomAccessQuery`, `IDirectChatPolicy`, `IUserDirectory`, `IAttachmentCatalog`, `RoomDeleted`, `RoomMemberRemoved`, `UserBanned`, `FriendshipEnded` |
+| Attachments | `attachments` | attachments (+ files on the volume) | `IAttachmentCatalog` | `IConversationAccessQuery`, `ConversationDeleted`, `MessagePosted` |
+| Presence | `presence` (reserved, no tables) | in-memory tab map | `IPresenceTracker`; publishes `PresenceChanged` | `IPresenceObserverSource` (implemented by Social and Rooms), `IRealtimeNotifier` |
 
 **Room deletion (INV-70, INV-54):** Rooms deletes the room and publishes `RoomDeleted`. Messaging then deletes the conversation (its messages cascade) and publishes `ConversationDeleted`. Attachments deletes the rows and commits, and only then deletes the files.

@@ -35,8 +35,18 @@ public sealed record UserBanned(UserId BannedBy, UserId BannedUser) : Integratio
 /// <summary>Social: friendship ended by removal or ban.</summary>
 public sealed record FriendshipEnded(UserId A, UserId B) : IntegrationEvent;
 
-/// <summary>Messaging: a message was persisted and is ready for fan-out (INV-03).</summary>
-public sealed record MessagePosted(ConversationId ConversationId, MessageId MessageId, UserId AuthorId) : IntegrationEvent;
+/// <summary>
+/// Messaging: a message was persisted (INV-83). Attachments binds <paramref name="AttachmentIds"/> to it.
+/// Handlers must be idempotent (ADR-0006).
+/// </summary>
+public sealed record MessagePosted(
+    ConversationId ConversationId,
+    MessageId MessageId,
+    UserId AuthorId,
+    IReadOnlyList<AttachmentId> AttachmentIds) : IntegrationEvent;
+
+/// <summary>Messaging: a message was hard-deleted (A-3). Its attachments stay stored (A-5).</summary>
+public sealed record MessageDeleted(ConversationId ConversationId, MessageId MessageId, UserId DeletedBy) : IntegrationEvent;
 
 /// <summary>Presence: a user's aggregated status changed (INV-04).</summary>
 public sealed record PresenceChanged(UserId UserId, PresenceStatus Status) : IntegrationEvent;
