@@ -57,6 +57,10 @@ internal sealed class SocialService(
 
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockPairAsync(from, to, ct);
+        if (await users.FindByIdAsync(to, ct) is null)
+        {
+            return Result.Fail<FriendRequestView>(UserNotFound); // account deleted while we were waiting for the lock
+        }
 
         var state = await ReadStateAsync(from, to, ct);
         if (FriendRequestRules.Validate(from, to, text, state) is Fail fail)
@@ -112,6 +116,10 @@ internal sealed class SocialService(
         var other = new UserId(request.FromUserId);
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         await LockPairAsync(me, other, ct);
+        if (await users.FindByIdAsync(other, ct) is null)
+        {
+            return Result.Fail<Unit>(RequestNotFound);
+        }
 
         // Re-read under the lock: a ban or a cancel may have won the race.
         if ((await ReadStateAsync(me, other, ct)).Banned)
@@ -200,6 +208,10 @@ internal sealed class SocialService(
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await LockPairAsync(banner, banned, ct);
+            if (await users.FindByIdAsync(banned, ct) is null)
+            {
+                return Result.Fail<Unit>(UserNotFound);
+            }
 
             if (!await db.UserBans.AnyAsync(b => b.BannerId == banner.Value && b.BannedId == banned.Value, ct))
             {
@@ -230,7 +242,7 @@ internal sealed class SocialService(
         return Result.Ok();
     }
 
-    /// <summary>Assumption A-4: lifting a ban does not restore the friendship.</summary>
+    /// <summary>Assumption A-5: lifting a ban does not restore the friendship.</summary>
     public async Task<Result<Unit>> UnbanAsync(UserId banner, UserId banned, CancellationToken ct)
     {
         var removed = await db.UserBans.Where(b => b.BannerId == banner.Value && b.BannedId == banned.Value).ExecuteDeleteAsync(ct);

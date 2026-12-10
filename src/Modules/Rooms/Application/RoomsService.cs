@@ -208,6 +208,12 @@ internal sealed class RoomsService(
             return Result.Fail<Unit>(RoomNotFound);
         }
 
+        // Re-check under the lock so a join racing an account deletion is less likely to leave a ghost member.
+        if (await users.FindByIdAsync(me, ct) is null)
+        {
+            return Result.Fail<Unit>(new UnauthorizedError("rooms.account_not_found", "The account no longer exists."));
+        }
+
         var banned = await db.Bans.AnyAsync(b => b.RoomId == roomId && b.UserId == me.Value, ct);
         if (!banned && await db.Members.AnyAsync(m => m.RoomId == roomId && m.UserId == me.Value, ct))
         {

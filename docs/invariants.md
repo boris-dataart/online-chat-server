@@ -15,7 +15,7 @@ and where it is enforced. Tests that guard an invariant put its id in the test n
 | INV-01 | Supports **300** simultaneously connected users on a single instance. | §1, §3.1 | Load `ConnectStorm` |
 | INV-02 | A room holds **≤ 1,000** participants. Users may join unlimited rooms. Sizing basis: about 20 rooms and 50 contacts per user. | §3.1 | `Limits.MaxRoomParticipants`; `RoomPolicy.CanJoin` + room row lock in `RoomsService.JoinAsync` (Unit `INV02_*`, Int `INV02_*`); Load `RoomFanout` |
 | INV-03 | A sent message reaches connected recipients within **3 s** (p95). | §3.2 | Load `RoomFanout` |
-| INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); Load `PresenceFlip` |
+| INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); Load `PresenceFlip`. Observers come from `IPresenceObserverSource` in Social and Rooms (ADR-0013, Int `PresenceObserverSourceTests`); the Presence fan-out itself is *Phase 2* |
 | INV-05 | Rooms with **≥ 10,000** messages stay usable. History is read with keyset paging on `(conversation_id, id DESC)`, never `OFFSET`. | §3.2, §3.3 | DB index on `messaging.messages`; Load `HistoryScroll` |
 
 ## Size limits (spec §2.5.2, §3.4)
@@ -125,4 +125,5 @@ Recorded so they are not mistaken for guarantees. Each needs its own change.
 - **Client IP behind a proxy.** The session IP is `RemoteIpAddress`; Host configures no forwarded-headers handling, so behind a reverse proxy the Sessions screen shows the proxy's address.
 - **Cookie is always `Secure`.** Works on `http://localhost` in Chrome and Firefox; any other plain-HTTP host needs TLS.
 - **Email enumeration.** Registration answers 409 for a taken email, and a reset request for a known email takes longer than for an unknown one.
+- **Handlers vs in-flight requests.** The `UserDeleted` handlers take no room or pair lock. A join, invite, friend request or accept already past authentication can still commit a ghost row (counted toward the 1,000 limit, listed as "Deleted user", returned as a presence observer) after the handler ran. Join, send, accept and ban re-check that the user exists under their lock, which narrows the window; a reconciliation sweep or the outbox closes it.
 - **Owner-less room race (narrowed).** Room creation now verifies the owner through `IUserDirectory`, but a create in flight at the exact moment the owner's account is deleted could still leave a room that nothing cleans up. Closing it fully needs the outbox or an owner re-check after commit.

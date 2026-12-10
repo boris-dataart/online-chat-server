@@ -16,7 +16,7 @@ partial class RoomsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210213713_RoomVisibilityCheck";
+    public override string LastMigrationId => "20261210215955_RoomUserIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -105,6 +105,9 @@ partial class RoomsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("RoomId", "UserId")
                     .HasName("pk_room_bans");
 
+                b.HasIndex("UserId")
+                    .HasDatabaseName("ix_room_bans_user_id");
+
                 b.ToTable("room_bans", "rooms");
             });
 
@@ -136,6 +139,9 @@ partial class RoomsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasIndex("InviteeId")
                     .HasDatabaseName("ix_room_invitations_invitee_id");
+
+                b.HasIndex("InviterId")
+                    .HasDatabaseName("ix_room_invitations_inviter_id");
 
                 b.HasIndex("RoomId", "InviteeId")
                     .IsUnique()

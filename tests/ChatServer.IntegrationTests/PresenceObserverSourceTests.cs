@@ -8,7 +8,7 @@ using static ChatServer.IntegrationTests.SocialRoomsHost;
 
 namespace ChatServer.IntegrationTests;
 
-/// <summary>Who may see a user's presence: friends (Social) and room co-members (Rooms), per ADR-0012.</summary>
+/// <summary>Who may see a user's presence: friends (Social) and room co-members (Rooms), per ADR-0013.</summary>
 public sealed class PresenceObserverSourceTests(ChatServerFixture fx)
 {
     private readonly SocialRoomsHost _host = new(fx);
