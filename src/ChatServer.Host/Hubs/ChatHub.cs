@@ -1,3 +1,4 @@
+using ChatServer.Host.Realtime;
 using ChatServer.Modules.Identity;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Primitives;
@@ -15,6 +16,7 @@ namespace ChatServer.Host.Hubs;
 internal sealed class ChatHub(
     IPresenceTracker presence,
     IConversationAccessQuery access,
+    ConversationSubscriptions subscriptions,
     ILogger<ChatHub> logger) : Hub
 {
     public const string Path = "/hubs/chat";
@@ -29,6 +31,7 @@ internal sealed class ChatHub(
 
     public override async Task OnDisconnectedAsync(Exception? exception)
     {
+        subscriptions.RemoveConnection(Context.ConnectionId);
         presence.TabDisconnected(CurrentUser(), Context.ConnectionId);
         await base.OnDisconnectedAsync(exception);
     }
@@ -49,11 +52,32 @@ internal sealed class ChatHub(
             throw new HubException("Conversation not found.");
         }
 
+        // Track first, join second, re-check third: a removal racing this join either sees the tracked connection
+        // and removes it, or the re-check below denies and undoes the join (INV-68).
+        var user = CurrentUser();
+        subscriptions.Add(Context.ConnectionId, user, id);
         await Groups.AddToGroupAsync(Context.ConnectionId, RealtimeGroups.Conversation(id));
+
+        var again = await access.GetAccessOrDenyAsync(id, user, logger, Context.ConnectionAborted);
+        if (again == ConversationAccess.Denied)
+        {
+            subscriptions.Remove(Context.ConnectionId, id);
+            await Groups.RemoveFromGroupAsync(Context.ConnectionId, RealtimeGroups.Conversation(id));
+            throw new HubException("Conversation not found.");
+        }
+
+        if (Context.ConnectionAborted.IsCancellationRequested)
+        {
+            subscriptions.RemoveConnection(Context.ConnectionId); // disconnected mid-join: do not leak the entry
+        }
     }
 
     public Task LeaveConversation(Guid conversationId)
-        => Groups.RemoveFromGroupAsync(Context.ConnectionId, RealtimeGroups.Conversation(new ConversationId(conversationId)));
+    {
+        var id = new ConversationId(conversationId);
+        subscriptions.Remove(Context.ConnectionId, id);
+        return Groups.RemoveFromGroupAsync(Context.ConnectionId, RealtimeGroups.Conversation(id));
+    }
 
     private UserId CurrentUser()
         => Context.User?.GetUserId() ?? throw new HubException("Not authenticated.");

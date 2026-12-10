@@ -1,6 +1,7 @@
 using ChatServer.Modules.Attachments.Application;
 using ChatServer.Modules.Attachments.Infrastructure.Persistence;
 using ChatServer.Modules.Attachments.Infrastructure.Storage;
+using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
 using ChatServer.Shared.Persistence;
@@ -23,6 +24,9 @@ public static class AttachmentsModule
         services.AddModuleDbContext<AttachmentsDbContext>(ModuleSchemas.Attachments);
         services.AddSingleton<IAttachmentFileStore, LocalDiskAttachmentStore>();
         services.AddScoped<AttachmentAccessGuard>();
+        services.AddScoped<UploadService>();
+        services.AddScoped<IAttachmentCatalog, AttachmentCatalog>();
+        services.AddScoped<IIntegrationEventHandler<MessagePosted>, MessagePostedHandler>();
         services.AddScoped<IIntegrationEventHandler<ConversationDeleted>, ConversationDeletedHandler>();
         return services;
     }

@@ -91,7 +91,7 @@ public sealed class ChatServerFixture : IAsyncLifetime
     {
         var userId = Guid.CreateVersion7();
         var sessionId = Guid.CreateVersion7();
-        var name = "u" + userId.ToString("N")[..12];
+        var name = "u" + userId.ToString("N")[^12..];
         var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
         await ExecuteAsync(

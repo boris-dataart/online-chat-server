@@ -16,6 +16,12 @@ public interface IRealtimeNotifier
 
     /// <summary>Everyone currently subscribed to a conversation (group <c>conversation:{id}</c>).</summary>
     Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Drops every open tab of <paramref name="userId"/> from the conversation group at once, so a user who lost
+    /// access stops receiving its messages immediately (INV-68).
+    /// </summary>
+    Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken);
 }
 
 public static class RealtimeGroups

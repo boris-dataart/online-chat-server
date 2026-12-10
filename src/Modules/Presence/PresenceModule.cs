@@ -2,6 +2,7 @@ using ChatServer.Modules.Presence.Application;
 using ChatServer.Modules.Presence.Domain;
 using ChatServer.Modules.Presence.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
 using ChatServer.Shared.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -23,6 +24,7 @@ public static class PresenceModule
         services.AddModuleDbContext<PresenceDbContext>(ModuleSchemas.Presence);
         services.AddSingleton<PresenceTracker>();
         services.AddSingleton<IPresenceTracker>(sp => sp.GetRequiredService<PresenceTracker>());
+        services.AddScoped<IIntegrationEventHandler<PresenceChanged>, PresenceChangedHandler>();
         services.AddHostedService<PresenceSweeper>();
         return services;
     }

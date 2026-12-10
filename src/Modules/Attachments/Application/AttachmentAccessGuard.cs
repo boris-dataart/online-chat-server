@@ -26,6 +26,12 @@ internal sealed class AttachmentAccessGuard(
             return null;
         }
 
+        // A file that is not yet part of a message is a private draft: only its uploader may fetch it.
+        if (attachment.MessageId is null && attachment.UploaderId != userId.Value)
+        {
+            return null;
+        }
+
         var level = await access.GetAccessOrDenyAsync(
             new ConversationId(attachment.ConversationId), userId, logger, cancellationToken);
 
