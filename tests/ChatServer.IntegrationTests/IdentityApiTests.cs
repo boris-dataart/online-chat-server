@@ -281,6 +281,84 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
+    [Fact]
+    public async Task INV26_activity_updates_last_seen_but_never_extends_the_absolute_expiry()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var token = await SignInAsync(email);
+        const string where = "user_id = (SELECT id FROM identity.users WHERE normalized_username = upper($1))";
+        await fx.ExecuteAsync($"UPDATE identity.sessions SET last_seen_at = now() - interval '1 hour' WHERE {where}", name);
+        var expiresBefore = await fx.ScalarAsync<string>($"SELECT expires_at::text FROM identity.sessions WHERE {where}", name);
+
+        using var response = await Get("/api/identity/me", token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Assert.Equal(expiresBefore, await fx.ScalarAsync<string>($"SELECT expires_at::text FROM identity.sessions WHERE {where}", name));
+        Assert.True(await fx.ScalarAsync<bool>($"SELECT last_seen_at > now() - interval '1 minute' FROM identity.sessions WHERE {where}", name));
+    }
+
+    [Fact]
+    public async Task INV28_expired_sessions_are_not_listed()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var live = await SignInAsync(email, userAgent: "Live/1");
+        _ = await SignInAsync(email, userAgent: "Stale/1");
+        await fx.ExecuteAsync("UPDATE identity.sessions SET expires_at = now() - interval '1 second' WHERE user_agent = 'Stale/1' AND user_id = (SELECT id FROM identity.users WHERE normalized_username = upper($1))", name);
+
+        using var response = await Get("/api/identity/sessions", live);
+        var list = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
+
+        Assert.Equal(1, list.GetArrayLength());
+        Assert.Equal("Live/1", list[0].GetProperty("userAgent").GetString());
+    }
+
+    [Fact]
+    public async Task Oversized_passwords_are_rejected_by_validation_before_any_hashing()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var huge = new string('p', 1_000_000);
+
+        using var signIn = await SignInRaw(email, huge, keep: false);
+        var token = await SignInAsync(email);
+        using var delete = await Send(HttpMethod.Delete, "/api/identity/account", token, new { password = huge });
+
+        Assert.Equal(HttpStatusCode.BadRequest, signIn.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, delete.StatusCode);
+        Assert.Equal(1L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.users WHERE normalized_username = upper($1)", name));
+    }
+
+    [Fact]
+    public async Task A4_concurrent_confirmations_of_one_reset_token_succeed_exactly_once()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        (await Post("/api/identity/password-reset/request", new { email })).Dispose();
+        var token = ResetTokenSentTo(email);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 5)
+            .Select(i => Post("/api/identity/password-reset/confirm", new { token, newPassword = $"Reset-pass-{i}-xyz" })));
+
+        Assert.Equal(1, responses.Count(r => r.StatusCode == HttpStatusCode.NoContent));
+        Assert.All(responses.Where(r => r.StatusCode != HttpStatusCode.NoContent), r => Assert.Equal(HttpStatusCode.BadRequest, r.StatusCode));
+    }
+
+    [Fact]
+    public async Task A4_concurrent_reset_requests_leave_exactly_one_live_token()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 5).Select(_ => Post("/api/identity/password-reset/request", new { email })));
+
+        Assert.All(responses, r => Assert.Equal(HttpStatusCode.Accepted, r.StatusCode));
+        Assert.Equal(1L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM identity.password_reset_tokens t JOIN identity.users u ON u.id = t.user_id " +
+            "WHERE u.normalized_username = upper($1) AND t.used_at IS NULL", name));
+    }
+
     // --- Password change and reset ------------------------------------------------------------
 
     [Fact]

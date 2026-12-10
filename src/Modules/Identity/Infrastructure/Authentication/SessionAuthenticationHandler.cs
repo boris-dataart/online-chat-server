@@ -46,8 +46,15 @@ internal sealed class SessionAuthenticationHandler(
         if (now - session.LastSeenAt >= LastSeenGranularity)
         {
             // Coarse "last active" for the Sessions screen without a write on every request.
-            await db.Sessions.Where(s => s.Id == session.Id)
-                .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeenAt, now), Context.RequestAborted);
+            try
+            {
+                await db.Sessions.Where(s => s.Id == session.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeenAt, now), Context.RequestAborted);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogWarning(ex, "Could not update last_seen_at for session {SessionId}.", session.Id);
+            }
         }
 
         var identity = new ClaimsIdentity(

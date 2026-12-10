@@ -81,6 +81,10 @@ public sealed class IdentityDomainTests
     public void Password_is_not_trimmed()
         => Assert.Equal("  pass  word  ", ValueOf(RegistrationRules.Password("  pass  word  ")));
 
+    [Fact]
+    public void A1_a_real_username_can_never_equal_the_tombstone_name()
+        => Assert.Equal("identity.invalid_username", CodeOf(RegistrationRules.Username(UserSummary.DeletedUserName)));
+
     // --- User ---------------------------------------------------------------------------
 
     [Fact]

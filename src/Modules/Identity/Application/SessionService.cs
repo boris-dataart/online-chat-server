@@ -23,7 +23,9 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
         string? email, string? password, bool keepSignedIn, string? userAgent, string? ipAddress, CancellationToken ct)
     {
         var invalid = Result.Fail<SignedIn>(new UnauthorizedError("identity.invalid_credentials", "Email or password is incorrect."));
-        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password))
+        // Oversized input is refused before any hashing or normalising, so it cannot be used to burn CPU.
+        if (string.IsNullOrWhiteSpace(email) || string.IsNullOrEmpty(password)
+            || email.Length > Limits.MaxEmailLength || password.Length > Limits.MaxPasswordLength)
         {
             return invalid;
         }

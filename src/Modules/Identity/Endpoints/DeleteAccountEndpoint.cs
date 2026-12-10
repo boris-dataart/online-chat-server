@@ -1,6 +1,7 @@
 using ChatServer.Modules.Identity.Application;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Http;
+using ChatServer.Shared.Primitives;
 using FastEndpoints;
 using FluentValidation;
 using Microsoft.AspNetCore.Http;
@@ -14,7 +15,7 @@ internal sealed class DeleteAccountRequest
 
 internal sealed class DeleteAccountValidator : Validator<DeleteAccountRequest>
 {
-    public DeleteAccountValidator() => RuleFor(x => x.Password).NotEmpty();
+    public DeleteAccountValidator() => RuleFor(x => x.Password).NotEmpty().MaximumLength(Limits.MaxPasswordLength);
 }
 
 /// <summary>INV-25: deletes the caller's account after re-entering the password.</summary>

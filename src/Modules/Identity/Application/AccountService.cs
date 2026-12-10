@@ -5,6 +5,7 @@ using ChatServer.Shared.Events;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace ChatServer.Modules.Identity.Application;
@@ -18,7 +19,8 @@ internal sealed class AccountService(
     IdentityDbContext db,
     PasswordHashing hashing,
     IIntegrationEventPublisher events,
-    TimeProvider clock)
+    TimeProvider clock,
+    ILogger<AccountService> logger)
 {
     public async Task<Result<RegisteredUser>> RegisterAsync(string? email, string? username, string? password, CancellationToken ct)
     {
@@ -83,12 +85,16 @@ internal sealed class AccountService(
         }
 
         user.PasswordHash = hashing.Hash(cleanNew);
+
+        // One transaction: never a new password with the old sessions still alive (A-4).
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
         await db.SaveChangesAsync(ct);
 
         var now = clock.GetUtcNow();
         await db.Sessions
             .Where(s => s.UserId == user.Id && s.Id != currentSession.Value && s.RevokedAt == null)
             .ExecuteUpdateAsync(s => s.SetProperty(x => x.RevokedAt, now), ct);
+        await tx.CommitAsync(ct);
         return Result.Ok();
     }
 
@@ -105,12 +111,24 @@ internal sealed class AccountService(
         }
 
         await db.Users.Where(u => u.Id == userId.Value).ExecuteDeleteAsync(ct);
-        await events.PublishAsync(new UserDeleted(userId), ct);
+
+        // The account is already gone, so a handler failure must not turn this into a 500 the caller would retry
+        // (the retry could only say "wrong password"). Phase 1 cross-module cleanup is best-effort until the
+        // outbox lands (ADR-0006); the failure is logged loudly instead.
+        try
+        {
+            await events.PublishAsync(new UserDeleted(userId), ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "UserDeleted cleanup for {UserId} failed after the account was removed; other modules may hold leftovers.", userId);
+        }
+
         return Result.Ok();
     }
 
     private bool VerifyOwnerPassword(Domain.User user, string? password)
-        => !string.IsNullOrEmpty(password) && hashing.Verify(user.PasswordHash, password).Valid;
+        => !string.IsNullOrEmpty(password) && password.Length <= Limits.MaxPasswordLength && hashing.Verify(user.PasswordHash, password).Valid;
 
     private static Result<Unit> WrongPassword()
         => Result.Fail<Unit>(new ForbiddenError("identity.wrong_password", "The password is incorrect."));

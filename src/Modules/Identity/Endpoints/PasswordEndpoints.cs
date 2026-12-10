@@ -1,6 +1,7 @@
 using ChatServer.Modules.Identity.Application;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Http;
+using ChatServer.Shared.Primitives;
 using FastEndpoints;
 using FluentValidation;
 using Microsoft.AspNetCore.Http;
@@ -14,7 +15,7 @@ internal sealed class ResetRequestRequest
 
 internal sealed class ResetRequestValidator : Validator<ResetRequestRequest>
 {
-    public ResetRequestValidator() => RuleFor(x => x.Email).NotEmpty();
+    public ResetRequestValidator() => RuleFor(x => x.Email).NotEmpty().MaximumLength(Limits.MaxEmailLength);
 }
 
 /// <summary>Always 202, whether or not the email is registered.</summary>
@@ -44,8 +45,8 @@ internal sealed class ResetConfirmValidator : Validator<ResetConfirmRequest>
 {
     public ResetConfirmValidator()
     {
-        RuleFor(x => x.Token).NotEmpty();
-        RuleFor(x => x.NewPassword).NotEmpty();
+        RuleFor(x => x.Token).NotEmpty().MaximumLength(128);
+        RuleFor(x => x.NewPassword).NotEmpty().MaximumLength(Limits.MaxPasswordLength);
     }
 }
 
@@ -75,8 +76,8 @@ internal sealed class ChangePasswordValidator : Validator<ChangePasswordRequest>
 {
     public ChangePasswordValidator()
     {
-        RuleFor(x => x.CurrentPassword).NotEmpty();
-        RuleFor(x => x.NewPassword).NotEmpty();
+        RuleFor(x => x.CurrentPassword).NotEmpty().MaximumLength(Limits.MaxPasswordLength);
+        RuleFor(x => x.NewPassword).NotEmpty().MaximumLength(Limits.MaxPasswordLength);
     }
 }
 

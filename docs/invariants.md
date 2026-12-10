@@ -36,8 +36,8 @@ Limits are checked on the server and never trusted from the client. Configuratio
 | INV-21 | Username is unique (case-insensitive). | §2.1.2 | DB unique `normalized_username` (Int `INV21_*`) |
 | INV-22 | Username is **immutable** after registration. | §2.1.2 | Domain: `User.Username` is init-only (Unit `INV22_*`) |
 | INV-23 | Passwords are stored only as salted hashes. | §2.1.4 | `PasswordHashing` (ASP.NET Core `PasswordHasher`); Unit `INV23_*`, Int `INV23_*` |
-| INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005); Int `INV24_*` |
-| INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | `AccountService.DeleteAsync` → `UserDeleted` → Rooms/Social `UserDeletedHandler` (Int `INV25_INV70_*`, `A1_*`) |
+| INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005); Int `INV24_*`. **Holds for HTTP requests and hub connects only: an already-open SignalR connection is not closed on revoke (see Known gaps).** |
+| INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | `AccountService.DeleteAsync` → `UserDeleted` → Rooms/Social `UserDeletedHandler` (Int `INV25_INV70_*`, `INV25_INV70_INV54_*`, `A1_*`). Cross-module cleanup is best-effort until the outbox (ADR-0006): handler failures are logged and the request still succeeds. |
 | INV-26 | No automatic logout due to inactivity. | §3.5 | Sessions have an absolute expiry only (Unit `INV26_*`, Int `INV26_*`) |
 | INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent`, cookie `Expires` set only when persistent (Int `INV27_*`) |
 | INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `GET /api/identity/sessions`, `DELETE /api/identity/sessions/{id}` (Int `INV28_*`, `INV52_*`) |
@@ -106,3 +106,14 @@ Limits are checked on the server and never trusted from the client. Configuratio
 - **A-2.** Unfriending without a ban makes an existing DM read-only (`NotFriends` → `ReadOnly`), consistent with INV-42.
 - **A-3.** Deleted messages are hard-deleted (§2.5.5: "not required to be recoverable").
 - **A-4.** A password reset revokes every session of the user, so anyone holding a stolen session is signed out. A password *change* revokes all sessions except the current one.
+
+## Known gaps (Identity slice)
+
+Recorded so they are not mistaken for guarantees. Each needs its own change.
+
+- **Live hub connections survive revocation.** Sign-out, session revoke, password reset and account deletion do not close an open SignalR connection (INV-24 and INV-68 hold for HTTP and for new connects only). Needs a Shared contract implemented by Host.
+- **No rate limiting or lockout** on sign-in, password change, account delete or reset request.
+- **Client IP behind a proxy.** The session IP is `RemoteIpAddress`; Host configures no forwarded-headers handling, so behind a reverse proxy the Sessions screen shows the proxy's address.
+- **Cookie is always `Secure`.** Works on `http://localhost` in Chrome and Firefox; any other plain-HTTP host needs TLS.
+- **Email enumeration.** Registration answers 409 for a taken email, and a reset request for a known email takes longer than for an unknown one.
+- **Owner-less room race.** A create-room request in flight while its owner's account is deleted could leave a room that nothing cleans up. To be closed when room creation lands (verify the owner through `IUserDirectory`).

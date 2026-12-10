@@ -1,5 +1,6 @@
 using ChatServer.Modules.Identity.Application;
 using ChatServer.Shared.Http;
+using ChatServer.Shared.Primitives;
 using FastEndpoints;
 using FluentValidation;
 using Microsoft.AspNetCore.Http;
@@ -19,8 +20,8 @@ internal sealed class SignInValidator : Validator<SignInRequest>
 {
     public SignInValidator()
     {
-        RuleFor(x => x.Email).NotEmpty();
-        RuleFor(x => x.Password).NotEmpty();
+        RuleFor(x => x.Email).NotEmpty().MaximumLength(Limits.MaxEmailLength);
+        RuleFor(x => x.Password).NotEmpty().MaximumLength(Limits.MaxPasswordLength);
     }
 }
 

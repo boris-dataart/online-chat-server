@@ -3,6 +3,7 @@ using ChatServer.Modules.Identity.Domain;
 using ChatServer.Modules.Identity.Infrastructure.Authentication;
 using ChatServer.Modules.Identity.Infrastructure.Persistence;
 using ChatServer.Shared.Errors;
+using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using Microsoft.EntityFrameworkCore;
 
@@ -20,7 +21,7 @@ internal sealed class PasswordResetService(
     /// <summary>Always succeeds from the caller's view, so it cannot be used to discover registered emails.</summary>
     public async Task RequestAsync(string? address, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(address))
+        if (string.IsNullOrWhiteSpace(address) || address.Length > Limits.MaxEmailLength)
         {
             return;
         }
@@ -34,14 +35,21 @@ internal sealed class PasswordResetService(
 
         var now = clock.GetUtcNow();
 
-        // Only the newest link works: earlier unused tokens are spent.
-        await db.PasswordResetTokens
-            .Where(t => t.UserId == user.Id && t.UsedAt == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, now), ct);
-
         var token = SessionTokens.Generate();
-        db.PasswordResetTokens.Add(PasswordResetToken.Issue(user.Id, SessionTokens.Hash(token), now, TokenLifetime));
-        await db.SaveChangesAsync(ct);
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            // Serialise concurrent requests for the same user so exactly one token stays live.
+            await db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({user.Id.ToString()}, 0))", ct);
+
+            // Only the newest link works: earlier unused tokens are spent.
+            await db.PasswordResetTokens
+                .Where(t => t.UserId == user.Id && t.UsedAt == null)
+                .ExecuteUpdateAsync(s => s.SetProperty(t => t.UsedAt, now), ct);
+
+            db.PasswordResetTokens.Add(PasswordResetToken.Issue(user.Id, SessionTokens.Hash(token), now, TokenLifetime));
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
+        }
 
         await email.SendAsync(
             new EmailMessage(
@@ -60,7 +68,7 @@ internal sealed class PasswordResetService(
         }
 
         var invalid = Result.Fail<Unit>(new ValidationError("identity.reset_token_invalid", "The reset link is invalid or has expired."));
-        if (string.IsNullOrEmpty(token))
+        if (string.IsNullOrEmpty(token) || token.Length > 128)
         {
             return invalid;
         }

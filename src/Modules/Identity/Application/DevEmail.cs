@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 
 namespace ChatServer.Modules.Identity.Application;
@@ -28,13 +29,25 @@ internal sealed class DevEmailOutbox
     }
 }
 
-/// <summary>Development sender: logs the message and stores it in <see cref="DevEmailOutbox"/>. Nothing leaves the process.</summary>
-internal sealed class DevEmailSender(DevEmailOutbox outbox, ILogger<DevEmailSender> logger) : IEmailSender
+/// <summary>
+/// Development sender: stores the message in <see cref="DevEmailOutbox"/>; nothing leaves the process.
+/// The body (which holds the reset token) is logged only when <c>Identity:LogEmailBodies</c> is true, which
+/// only appsettings.Development.json sets, so a production log never contains a usable reset link.
+/// </summary>
+internal sealed class DevEmailSender(DevEmailOutbox outbox, ILogger<DevEmailSender> logger, IConfiguration configuration) : IEmailSender
 {
     public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
     {
         outbox.Add(message);
-        logger.LogInformation("DEV EMAIL to {To}: {Subject}\n{Body}", message.To, message.Subject, message.Body);
+        if (configuration.GetValue<bool>("Identity:LogEmailBodies"))
+        {
+            logger.LogInformation("DEV EMAIL to {To}: {Subject}\n{Body}", message.To, message.Subject, message.Body);
+        }
+        else
+        {
+            logger.LogInformation("DEV EMAIL to {To}: {Subject} (body not logged)", message.To, message.Subject);
+        }
+
         return Task.CompletedTask;
     }
 }
