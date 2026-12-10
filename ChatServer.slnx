@@ -1,0 +1,27 @@
+<Solution>
+  <Folder Name="/Solution Items/">
+    <File Path="Directory.Build.props" />
+    <File Path="Directory.Packages.props" />
+    <File Path="global.json" />
+    <File Path="docker-compose.yml" />
+    <File Path="CLAUDE.md" />
+  </Folder>
+  <Folder Name="/src/">
+    <Project Path="src/ChatServer.Host/ChatServer.Host.csproj" />
+    <Project Path="src/ChatServer.Shared/ChatServer.Shared.csproj" />
+  </Folder>
+  <Folder Name="/src/Modules/">
+    <Project Path="src/Modules/Identity/ChatServer.Modules.Identity.csproj" />
+    <Project Path="src/Modules/Social/ChatServer.Modules.Social.csproj" />
+    <Project Path="src/Modules/Rooms/ChatServer.Modules.Rooms.csproj" />
+    <Project Path="src/Modules/Messaging/ChatServer.Modules.Messaging.csproj" />
+    <Project Path="src/Modules/Attachments/ChatServer.Modules.Attachments.csproj" />
+    <Project Path="src/Modules/Presence/ChatServer.Modules.Presence.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ChatServer.UnitTests/ChatServer.UnitTests.csproj" />
+    <Project Path="tests/ChatServer.ArchTests/ChatServer.ArchTests.csproj" />
+    <Project Path="tests/ChatServer.IntegrationTests/ChatServer.IntegrationTests.csproj" />
+    <Project Path="tests/ChatServer.LoadTests/ChatServer.LoadTests.csproj" />
+  </Folder>
+</Solution>

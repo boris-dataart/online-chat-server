@@ -1,0 +1,80 @@
+using ChatServer.Host.Health;
+using ChatServer.Host.Hubs;
+using ChatServer.Host.Infrastructure;
+using ChatServer.Host.Realtime;
+using ChatServer.Modules.Attachments;
+using ChatServer.Modules.Identity;
+using ChatServer.Modules.Messaging;
+using ChatServer.Modules.Presence;
+using ChatServer.Modules.Rooms;
+using ChatServer.Modules.Social;
+using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Events;
+using ChatServer.Shared.Primitives;
+using FastEndpoints;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Npgsql;
+
+var builder = WebApplication.CreateBuilder(args);
+var configuration = builder.Configuration;
+
+// --- Infrastructure ------------------------------------------------------------------------
+builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = Limits.MaxUploadRequestBytes);
+builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton(_ =>
+{
+    var connectionString = configuration.GetConnectionString("Chat")
+        ?? throw new InvalidOperationException("ConnectionStrings:Chat is not configured.");
+    return new NpgsqlDataSourceBuilder(connectionString).Build();
+});
+builder.Services.AddScoped<IIntegrationEventPublisher, InProcessIntegrationEventPublisher>();
+
+// --- Modules (each owns one PostgreSQL schema; see docs/adr/0001) ----------------------------
+builder.Services
+    .AddIdentityModule(configuration)
+    .AddSocialModule(configuration)
+    .AddRoomsModule(configuration)
+    .AddMessagingModule(configuration)
+    .AddAttachmentsModule(configuration)
+    .AddPresenceModule(configuration);
+
+builder.Services.AddAuthorization();
+builder.Services.AddFastEndpoints(o =>
+{
+    o.DisableAutoDiscovery = true;
+    o.Assemblies = ModuleCatalog.EndpointAssemblies;
+});
+
+// --- Realtime --------------------------------------------------------------------------------
+builder.Services.AddSignalR();
+builder.Services.AddSingleton<IRealtimeNotifier, HubRealtimeNotifier>();
+
+// --- Health ----------------------------------------------------------------------------------
+builder.Services.AddHealthChecks()
+    .AddCheck<PostgresHealthCheck>("postgres", tags: ["ready"])
+    .AddCheck<AttachmentStorageHealthCheck>("attachment-storage", tags: ["ready"]);
+
+var app = builder.Build();
+
+if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
+{
+    await app.Services.MigrateModulesAsync(app.Lifetime.ApplicationStopping);
+}
+
+app.UseAuthentication();
+app.UseAuthorization();
+
+app.UseFastEndpoints(c =>
+{
+    c.Errors.UseProblemDetails();
+});
+
+app.MapHub<ChatHub>(ChatHub.Path);
+
+app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
+
+await app.RunAsync();
+
+/// <summary>Entry point; partial so WebApplicationFactory&lt;Program&gt; can host it in tests.</summary>
+public partial class Program;

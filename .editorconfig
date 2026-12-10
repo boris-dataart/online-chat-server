@@ -1,0 +1,49 @@
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+indent_style = space
+indent_size = 4
+trim_trailing_whitespace = true
+
+[*.{json,yml,yaml,props,targets,csproj,slnx,xml}]
+indent_size = 2
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.cs]
+csharp_style_namespace_declarations = file_scoped:warning
+dotnet_sort_system_directives_first = true
+
+# Analyzer tuning for latest-recommended + TreatWarningsAsErrors.
+# CA1515: module types are deliberately public only at the seams; ArchTests enforce visibility instead.
+dotnet_diagnostic.CA1515.severity = none
+# CA1848/CA1873: LoggerMessage source-gen is welcome but not mandatory for skeleton code.
+dotnet_diagnostic.CA1848.severity = suggestion
+dotnet_diagnostic.CA1873.severity = suggestion
+# CA2007: ASP.NET Core has no SynchronizationContext; ConfigureAwait(false) is noise here.
+dotnet_diagnostic.CA2007.severity = none
+# CA1062: nullable reference types cover argument null checks.
+dotnet_diagnostic.CA1062.severity = none
+# CA1000: Result.Ok/Fail style static factories on generic types are intentional.
+dotnet_diagnostic.CA1000.severity = none
+# CA1716: 'Shared', 'Error' etc. are fine identifiers for a C#-only codebase.
+dotnet_diagnostic.CA1716.severity = none
+# CA1711/CA1724: names like *Options or Error are intentional.
+dotnet_diagnostic.CA1711.severity = none
+dotnet_diagnostic.CA1724.severity = none
+
+[tests/**.cs]
+# Test method names use underscores; xUnit fixtures are instantiated by the framework.
+dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1812.severity = none
+dotnet_diagnostic.CA2000.severity = none
+dotnet_diagnostic.CA1001.severity = none
+dotnet_diagnostic.CA1861.severity = none
+
+[**/Migrations/*.cs]
+generated_code = true
+dotnet_diagnostic.CA1861.severity = none

@@ -1,0 +1,55 @@
+# Single-instance deployment (spec §7): `docker compose up` from the repo root.
+# Every variable has a default, so no .env file is required; copy .env.example to .env to override.
+
+name: online-chat
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-chat}
+      POSTGRES_USER: ${POSTGRES_USER:-chat}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chat}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  chatserver:
+    build:
+      context: .
+      dockerfile: src/ChatServer.Host/Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      ASPNETCORE_ENVIRONMENT: ${ASPNETCORE_ENVIRONMENT:-Production}
+      ConnectionStrings__Chat: "Host=postgres;Port=5432;Database=${POSTGRES_DB:-chat};Username=${POSTGRES_USER:-chat};Password=${POSTGRES_PASSWORD:-chat}"
+      Database__MigrateOnStartup: ${DATABASE_MIGRATE_ON_STARTUP:-true}
+      Attachments__RootPath: /var/lib/chatserver/attachments
+      Attachments__MaxFileBytes: ${ATTACHMENTS_MAX_FILE_BYTES:-20971520}
+      Attachments__MaxImageBytes: ${ATTACHMENTS_MAX_IMAGE_BYTES:-3145728}
+      Presence__AfkThresholdSeconds: ${PRESENCE_AFK_THRESHOLD_SECONDS:-60}
+      Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
+    ports:
+      - "${CHAT_HTTP_PORT:-8080}:8080"
+    volumes:
+      - attachments:/var/lib/chatserver/attachments
+    healthcheck:
+      # The aspnet image ships no curl/wget; bash's /dev/tcp is enough (run via bash: /bin/sh is dash).
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q ' 200 ' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+volumes:
+  pgdata:
+  attachments:
