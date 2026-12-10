@@ -1,6 +1,7 @@
 using ChatServer.Modules.Rooms.Application;
 using ChatServer.Modules.Rooms.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
 using ChatServer.Shared.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -17,6 +18,7 @@ public static class RoomsModule
         services.AddScoped<IRoomAccessQuery, RoomAccessQuery>();
         services.AddScoped<RoomsService>();
         services.AddScoped<IPresenceObserverSource, CoMemberPresenceObserverSource>();
+        services.AddScoped<IIntegrationEventHandler<UserDeleted>, UserDeletedHandler>();
         return services;
     }
 }

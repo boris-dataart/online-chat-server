@@ -63,6 +63,12 @@ internal sealed class RoomsService(
             return Result.Fail<RoomView>(new ValidationError("rooms.visibility_invalid", "Visibility must be public or private."));
         }
 
+        // The owner must still exist: this narrows the owner-less room race with account deletion (known gap, INV-25).
+        if (await users.FindByIdAsync(owner, ct) is null)
+        {
+            return Result.Fail<RoomView>(new UnauthorizedError("rooms.owner_not_found", "The account no longer exists."));
+        }
+
         var now = clock.GetUtcNow();
         var room = new Room
         {
@@ -182,7 +188,7 @@ internal sealed class RoomsService(
         }
 
         // The room row is already gone, so a lost RoomDeleted could never be retried: publish it first so the
-        // content purge (INV-70) cannot be skipped by a failing per-member handler (assumption A-8).
+        // content purge (INV-70) cannot be skipped by a failing per-member handler (assumption A-9).
         await events.PublishAsync(new RoomDeleted(new RoomId(roomId)), ct);
         foreach (var id in memberIds)
         {

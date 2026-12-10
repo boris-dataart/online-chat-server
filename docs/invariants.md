@@ -32,15 +32,15 @@ Limits are checked on the server and never trusted from the client. Configuratio
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-20 | Email is unique (case-insensitive). | §2.1.2 | DB unique `normalized_email` |
-| INV-21 | Username is unique (case-insensitive). | §2.1.2 | DB unique `normalized_username` |
-| INV-22 | Username is **immutable** after registration. | §2.1.2 | Domain: `User.Username` is init-only |
-| INV-23 | Passwords are stored only as salted hashes. | §2.1.4 | Domain *(Phase 2)*: ASP.NET Core `PasswordHasher` |
-| INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005); Int `INV24_*` |
-| INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | Domain *(Phase 2)*: `UserDeleted` event |
-| INV-26 | No automatic logout due to inactivity. | §3.5 | Sessions have an absolute expiry only |
-| INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent` *(Phase 2 sign-in)* |
-| INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `sessions.user_agent`, `ip_address` *(Phase 2)* |
+| INV-20 | Email is unique (case-insensitive). | §2.1.2 | DB unique `normalized_email` (Int `INV20_*`) |
+| INV-21 | Username is unique (case-insensitive). | §2.1.2 | DB unique `normalized_username` (Int `INV21_*`) |
+| INV-22 | Username is **immutable** after registration. | §2.1.2 | Domain: `User.Username` is init-only (Unit `INV22_*`) |
+| INV-23 | Passwords are stored only as salted hashes. | §2.1.4 | `PasswordHashing` (ASP.NET Core `PasswordHasher`); Unit `INV23_*`, Int `INV23_*` |
+| INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005); Int `INV24_*`. Open hub connections are closed too: Identity publishes `SessionRevoked`, Host's `SessionRevokedHandler` aborts that session's connections via `HubSessionRegistry` (Unit `INV24_*`, Int `LiveConnectionRevocationTests`). |
+| INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | `AccountService.DeleteAsync` → `UserDeleted` → Rooms/Social `UserDeletedHandler` (Int `INV25_INV70_*`, `INV25_INV70_INV54_*`, `A1_*`). Cross-module cleanup is best-effort until the outbox (ADR-0006): handler failures are logged and the request still succeeds. |
+| INV-26 | No automatic logout due to inactivity. | §3.5 | Sessions have an absolute expiry only (Unit `INV26_*`, Int `INV26_*`) |
+| INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent`, cookie `Expires` set only when persistent (Int `INV27_*`) |
+| INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `GET /api/identity/sessions`, `DELETE /api/identity/sessions/{id}` (Int `INV28_*`, `INV52_*`) |
 
 ## Presence (spec §2.2)
 
@@ -105,13 +105,24 @@ Limits are checked on the server and never trusted from the client. Configuratio
 - **A-1.** On account deletion, the user's messages in rooms they did **not** own, and in DMs, are kept. The author shows as a deleted user, because `author_id` has no FK and the directory lookup returns nothing. This keeps the other participants' history intact.
 - **A-2.** Unfriending without a ban makes an existing DM read-only (`NotFriends` → `ReadOnly`), consistent with INV-42.
 - **A-3.** Deleted messages are hard-deleted (§2.5.5: "not required to be recoverable").
-- **A-4.** A user may lift their own user-to-user ban. Unbanning does not restore the friendship.
-- **A-5.** Owner and admins may grant admin. Admins may revoke other admins (never themselves, never the owner); only the owner removes an admin from the room. An admin cannot remove another admin.
-- **A-6.** A friend request to someone who already sent you one returns 409 (`social.request_incoming`); it does not auto-accept.
-- **A-7.** Any room member may invite, private rooms only. Invitations don't count toward the 1,000 limit, and a room ban outranks an invitation.
-- **A-8.** Deleting a room publishes `RoomMemberRemoved` for each member, then `RoomDeleted`.
-- **A-9.** A banned user joining a public room gets 403 `rooms.banned`; for a private room the response is 404 so its existence does not leak.
-- **A-10.** A friend request that is blocked by a user-to-user ban returns 403 `social.contact_blocked` without saying which side banned (spec §2.3.5: "cannot contact in any way"). Room invitations do not consult user-to-user bans; Rooms would need a Shared contract for that, so it is deferred.
-- **A-11.** An unknown `RoomVisibility` value is treated as private everywhere (fail closed, INV-52), and the database rejects anything but 1 or 2.
-- **A-12.** Events are published after the commit (ADR-0006), so a failing handler can return 500 for a change that already committed (leave, remove, unfriend). `DeleteAsync` publishes `RoomDeleted` first so the content purge cannot be lost. The Phase 2 outbox closes the remaining gap.
+- **A-4.** A password reset revokes every session of the user, so anyone holding a stolen session is signed out. A password *change* revokes all sessions except the current one.
+- **A-5.** A user may lift their own user-to-user ban. Unbanning does not restore the friendship.
+- **A-6.** Owner and admins may grant admin. Admins may revoke other admins (never themselves, never the owner); only the owner removes an admin from the room. An admin cannot remove another admin.
+- **A-7.** A friend request to someone who already sent you one returns 409 (`social.request_incoming`); it does not auto-accept.
+- **A-8.** Any room member may invite, private rooms only. Invitations don't count toward the 1,000 limit, and a room ban outranks an invitation.
+- **A-9.** Deleting a room publishes `RoomMemberRemoved` for each member, then `RoomDeleted`.
+- **A-10.** A banned user joining a public room gets 403 `rooms.banned`; for a private room the response is 404 so its existence does not leak.
+- **A-11.** A friend request that is blocked by a user-to-user ban returns 403 `social.contact_blocked` without saying which side banned (spec §2.3.5: "cannot contact in any way"). Room invitations do not consult user-to-user bans; Rooms would need a Shared contract for that, so it is deferred.
+- **A-12.** An unknown `RoomVisibility` value is treated as private everywhere (fail closed, INV-52), and the database rejects anything but 1 or 2.
+- **A-13.** Events are published after the commit (ADR-0006), so a failing handler can return 500 for a change that already committed (leave, remove, unfriend). `DeleteAsync` publishes `RoomDeleted` first so the content purge cannot be lost. The Phase 2 outbox closes the remaining gap.
 
+## Known gaps (Identity slice)
+
+Recorded so they are not mistaken for guarantees. Each needs its own change.
+
+- **Sessions that expire naturally** are not pushed out of an open hub connection: expiry is checked when a connection is made, not while it stays open. Revocation (sign-out, revoke, reset, change, deletion) does close open connections.
+- **No rate limiting or lockout** on sign-in, password change, account delete or reset request.
+- **Client IP behind a proxy.** The session IP is `RemoteIpAddress`; Host configures no forwarded-headers handling, so behind a reverse proxy the Sessions screen shows the proxy's address.
+- **Cookie is always `Secure`.** Works on `http://localhost` in Chrome and Firefox; any other plain-HTTP host needs TLS.
+- **Email enumeration.** Registration answers 409 for a taken email, and a reset request for a known email takes longer than for an unknown one.
+- **Owner-less room race (narrowed).** Room creation now verifies the owner through `IUserDirectory`, but a create in flight at the exact moment the owner's account is deleted could still leave a room that nothing cleans up. Closing it fully needs the outbox or an owner re-check after commit.

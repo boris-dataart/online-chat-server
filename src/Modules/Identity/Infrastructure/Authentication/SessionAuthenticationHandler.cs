@@ -21,6 +21,8 @@ internal sealed class SessionAuthenticationHandler(
     TimeProvider clock)
     : AuthenticationHandler<AuthenticationSchemeOptions>(options, logger, encoder)
 {
+    private static readonly TimeSpan LastSeenGranularity = TimeSpan.FromMinutes(5);
+
     protected override async Task<AuthenticateResult> HandleAuthenticateAsync()
     {
         if (!Request.Cookies.TryGetValue(SessionAuthentication.CookieName, out var token) || string.IsNullOrEmpty(token))
@@ -33,12 +35,26 @@ internal sealed class SessionAuthenticationHandler(
         var session = await db.Sessions
             .AsNoTracking()
             .Where(s => s.TokenHash == hash && s.RevokedAt == null && s.ExpiresAt > now)
-            .Select(s => new { s.Id, s.UserId })
+            .Select(s => new { s.Id, s.UserId, s.LastSeenAt })
             .SingleOrDefaultAsync(Context.RequestAborted);
 
         if (session is null)
         {
             return AuthenticateResult.Fail("Session is invalid, revoked or expired.");
+        }
+
+        if (now - session.LastSeenAt >= LastSeenGranularity)
+        {
+            // Coarse "last active" for the Sessions screen without a write on every request.
+            try
+            {
+                await db.Sessions.Where(s => s.Id == session.Id)
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeenAt, now), Context.RequestAborted);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                Logger.LogWarning(ex, "Could not update last_seen_at for session {SessionId}.", session.Id);
+            }
         }
 
         var identity = new ClaimsIdentity(

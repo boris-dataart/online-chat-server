@@ -47,6 +47,7 @@ builder.Services.AddFastEndpoints(o =>
 
 // --- Realtime --------------------------------------------------------------------------------
 builder.Services.AddSignalR();
+builder.Services.AddSessionRevocation();
 builder.Services.AddSingleton<IRealtimeNotifier, HubRealtimeNotifier>();
 
 // --- Health ----------------------------------------------------------------------------------

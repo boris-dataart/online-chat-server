@@ -1,6 +1,7 @@
 using ChatServer.Modules.Social.Application;
 using ChatServer.Modules.Social.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
 using ChatServer.Shared.Persistence;
 using Microsoft.Extensions.Configuration;
@@ -17,6 +18,7 @@ public static class SocialModule
         services.AddScoped<IDirectChatPolicy, DirectChatPolicy>();
         services.AddScoped<SocialService>();
         services.AddScoped<IPresenceObserverSource, FriendsPresenceObserverSource>();
+        services.AddScoped<IIntegrationEventHandler<UserDeleted>, UserDeletedHandler>();
         return services;
     }
 }

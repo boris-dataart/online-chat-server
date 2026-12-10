@@ -23,5 +23,16 @@ internal sealed class User
 
     public required DateTimeOffset CreatedAt { get; init; }
 
+    public static User Register(string email, string username, string passwordHash, DateTimeOffset now) => new()
+    {
+        Id = Guid.CreateVersion7(),
+        Email = email,
+        NormalizedEmail = Normalize(email),
+        Username = username,
+        NormalizedUsername = Normalize(username),
+        PasswordHash = passwordHash,
+        CreatedAt = now,
+    };
+
     public static string Normalize(string value) => value.Trim().ToUpperInvariant();
 }

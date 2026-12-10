@@ -33,10 +33,21 @@ public static class Limits
     /// <summary>INV-03: messages must reach recipients within 3 s (spec §3.2).</summary>
     public static readonly TimeSpan MessageDeliveryBudget = TimeSpan.FromSeconds(3);
 
+    public const int MinUsernameLength = 3;
     public const int MaxUsernameLength = 32;
+    public const int MaxEmailLength = 320;
+    public const int MinPasswordLength = 8;
+    public const int MaxPasswordLength = 128;
     public const int MaxRoomNameLength = 64;
     public const int MaxRoomDescriptionLength = 1024;
     public const int MaxFileNameLength = 255;
     public const int MaxAttachmentCommentLength = 1024;
     public const int MaxFriendRequestTextLength = 500;
+
+    /// <summary>Attachments carried by a single message.</summary>
+    public const int MaxAttachmentsPerMessage = 10;
+
+    /// <summary>Keyset history page size (INV-05).</summary>
+    public const int DefaultHistoryPageSize = 50;
+    public const int MaxHistoryPageSize = 100;
 }

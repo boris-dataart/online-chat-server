@@ -16,3 +16,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0009](0009-message-ids-and-paging.md) | `bigint` message ids, keyset paging; UUIDv7 elsewhere | Accepted |
 | [0010](0010-jabber-deferred.md) | Jabber/XMPP and federation deferred | Accepted |
 | [0011](0011-testing-strategy.md) | Testing strategy: ArchTests, Testcontainers, custom load harness | Accepted |
+| [0012](0012-close-hub-connections-on-session-revocation.md) | Close open hub connections when a session is revoked | Accepted |
