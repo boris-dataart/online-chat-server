@@ -1,0 +1,13 @@
+.badge {
+  flex: none;
+  margin-left: auto;
+  min-width: 20px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  line-height: 18px;
+  text-align: center;
+}

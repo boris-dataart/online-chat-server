@@ -1,0 +1,171 @@
+import { useCallback, useEffect, useReducer, useRef } from 'react';
+import { useApi } from '../../api/client';
+import { ApiError } from '../../api/errors';
+import type { MessagePage } from '../../api/messaging';
+import { useAutoRefresh } from '../../data/useAutoRefresh';
+import type { MessageDto } from '../../realtime/events';
+import { useHubEvent } from '../../realtime/RealtimeProvider';
+import { initialStreamState, messageStreamReducer, type StreamAction, type StreamState } from './messageStreamReducer';
+
+/**
+ * Access to a conversation is gone. Every conversation endpoint answers 404 for "no such conversation" and
+ * "not yours any more" alike (INV-52), and a room's access is the only thing that can change under an open view.
+ */
+function lostAccess(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 404;
+}
+
+export interface MessageStream {
+  state: StreamState;
+  /** Loads the next older page. Does nothing while one is in flight, at the start of history, or after revocation. */
+  loadOlder(): void;
+  /** Starts over after a failed first load. */
+  retry(): void;
+  /** Applies a message the caller just created or changed (the push for it is de-duplicated by id). */
+  applyPosted(message: MessageDto): void;
+  applyEdited(message: MessageDto): void;
+  applyDeleted(messageId: number): void;
+  /** Drops everything and stops all fetching, for when the server says the user lost access. */
+  revoke(): void;
+  /** Re-reads the newest page and reconciles it, for missed pushes. */
+  catchUp(): Promise<void>;
+}
+
+/**
+ * The message list of one conversation: history pages, live pushes, catch-up after missed pushes. The owner
+ * keys the component by conversation id, so one hook instance never changes conversation.
+ *
+ * Freshness (ADR-0018): the hub pushes `MessagePosted`, `MessageEdited` and `MessageDeleted` to joined
+ * conversations. Pushes are lost while disconnected, so each reconnect, refocus and 30 s tick re-reads the newest page.
+ */
+export function useMessageStream(conversationId: string): MessageStream {
+  const { messaging } = useApi();
+  const [state, dispatch] = useReducer(messageStreamReducer, initialStreamState);
+  const stateRef = useRef(state);
+  const abortRef = useRef<AbortController | null>(null);
+  const ticketRef = useRef(0);
+  // Changes applied to the list while a history request is in flight; each request replays those made since it started (see `withReplay`).
+  const changesRef = useRef<StreamAction[]>([]);
+  const inFlightRef = useRef(0);
+
+  const change = useCallback((action: StreamAction) => {
+    if (inFlightRef.current > 0) changesRef.current.push(action);
+    dispatch(action);
+  }, []);
+
+  /** Runs a request for a snapshot of the newest page and gives back the changes made meanwhile. */
+  const snapshot = useCallback(
+    async (read: () => Promise<MessagePage>): Promise<{ page: MessagePage; replay: StreamAction[] }> => {
+      const start = changesRef.current.length;
+      inFlightRef.current += 1;
+      try {
+        const page = await read();
+        return { page, replay: changesRef.current.slice(start) };
+      } finally {
+        inFlightRef.current -= 1;
+        if (inFlightRef.current === 0) changesRef.current = [];
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    stateRef.current = state;
+  });
+
+  const abortSignal = useCallback(() => {
+    abortRef.current ??= new AbortController();
+    return abortRef.current.signal;
+  }, []);
+
+  const revoke = useCallback(() => {
+    abortRef.current?.abort();
+    dispatch({ type: 'revoked' });
+  }, []);
+
+  const guard = useCallback(
+    (error: unknown): boolean => {
+      if (error instanceof DOMException && error.name === 'AbortError') return true;
+      if (lostAccess(error)) {
+        revoke();
+        return true;
+      }
+      return false;
+    },
+    [revoke],
+  );
+
+  const loadFirst = useCallback(async () => {
+    const ticket = (ticketRef.current += 1);
+    try {
+      const { page, replay } = await snapshot(() => messaging.history(conversationId, { signal: abortSignal() }));
+      if (ticket === ticketRef.current) dispatch({ type: 'loaded', page, replay });
+    } catch (error) {
+      if (!guard(error) && ticket === ticketRef.current) dispatch({ type: 'loadFailed' });
+    }
+  }, [messaging, conversationId, abortSignal, guard, snapshot]);
+
+  useEffect(() => {
+    abortRef.current = new AbortController();
+    void loadFirst();
+    return () => abortRef.current?.abort();
+  }, [loadFirst]);
+
+  const loadOlder = useCallback(() => {
+    const current = stateRef.current;
+    if (current.revoked || current.status !== 'ready' || current.olderStatus === 'loading' || current.nextBefore === null) return;
+    // Mark it now: two observer callbacks in one frame must not start two requests for the same cursor.
+    stateRef.current = { ...current, olderStatus: 'loading' };
+    dispatch({ type: 'olderLoading' });
+    const cursor = current.nextBefore;
+    messaging
+      .history(conversationId, { before: cursor, signal: abortSignal() })
+      .then((page) => dispatch({ type: 'olderLoaded', page, cursor }))
+      .catch((error: unknown) => {
+        if (!guard(error)) dispatch({ type: 'olderFailed', cursor });
+      });
+  }, [messaging, conversationId, abortSignal, guard]);
+
+  const catchUp = useCallback(async () => {
+    const current = stateRef.current;
+    if (current.revoked) return;
+    if (current.status !== 'ready') {
+      await loadFirst();
+      return;
+    }
+    // Out-of-order answers are dropped (ADR-0017), and a push applied meanwhile is kept by the reducer.
+    const ticket = (ticketRef.current += 1);
+    try {
+      const { page, replay } = await snapshot(() => messaging.history(conversationId, { signal: abortSignal() }));
+      if (ticket === ticketRef.current) dispatch({ type: 'caughtUp', page, replay });
+    } catch (error) {
+      guard(error); // a transient failure keeps what is on screen
+    }
+  }, [messaging, conversationId, abortSignal, guard, loadFirst, snapshot]);
+
+  useAutoRefresh(catchUp, { immediate: false });
+
+  useHubEvent('MessagePosted', (message) => {
+    if (message.conversationId === conversationId) change({ type: 'posted', message });
+  });
+  useHubEvent('MessageEdited', (message) => {
+    if (message.conversationId === conversationId) change({ type: 'edited', message });
+  });
+  useHubEvent('MessageDeleted', (push) => {
+    if (push.conversationId === conversationId) change({ type: 'deleted', messageId: push.messageId });
+  });
+  useHubEvent('ConversationDeleted', (push) => {
+    if (push.conversationId === conversationId) revoke();
+  });
+
+  return {
+    state,
+    loadOlder,
+    retry: () => void loadFirst(),
+    applyPosted: (message) => change({ type: 'posted', message }),
+    applyEdited: (message) => change({ type: 'edited', message }),
+    applyDeleted: (messageId) => change({ type: 'deleted', messageId }),
+    revoke,
+    catchUp,
+  };
+}

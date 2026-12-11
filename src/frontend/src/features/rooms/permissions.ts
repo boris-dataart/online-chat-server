@@ -1,3 +1,4 @@
+import type { ConversationAccessMode as ConversationAccess } from '../../api/messaging';
 import type { MemberRole, MyRole, RoomView } from '../../api/rooms';
 
 /**
@@ -43,4 +44,24 @@ export function canGrantAdmin(myRole: MyRole, target: Target): boolean {
 /** An admin can demote another admin, but never themselves and never the owner (INV-62, INV-64). */
 export function canRevokeAdmin(myRole: MyRole, myId: string, target: Target): boolean {
   return canModerate(myRole) && target.role === 'Admin' && target.userId !== myId;
+}
+
+/** Only the author edits a message (INV-81), and nothing can change in a read-only chat (spec §8.4). */
+export function canEditMessage(message: { authorId: string }, myId: string, access: ConversationAccess): boolean {
+  return access === 'readwrite' && message.authorId === myId;
+}
+
+/**
+ * The author, or an admin or owner of the room, deletes a message (INV-82, INV-64). A personal chat has no
+ * admins: `myRole` is null there. Every other combination is denied.
+ */
+export function canDeleteMessage(
+  message: { authorId: string },
+  myId: string,
+  myRole: MyRole | null,
+  access: ConversationAccess,
+): boolean {
+  if (access !== 'readwrite') return false;
+  if (message.authorId === myId) return true;
+  return myRole !== null && canModerate(myRole);
 }

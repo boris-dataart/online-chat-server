@@ -1,4 +1,5 @@
 import { createContext, useContext } from 'react';
+import { createAttachmentsApi, type AttachmentsApi } from './attachments';
 import { createHttpClient, type FetchLike, type HttpClient } from './http';
 import { createIdentityApi, type IdentityApi } from './identity';
 import { createMessagingApi, type MessagingApi } from './messaging';
@@ -12,6 +13,7 @@ export interface ApiClient {
   rooms: RoomsApi;
   social: SocialApi;
   messaging: MessagingApi;
+  attachments: AttachmentsApi;
   presence: PresenceApi;
   onUnauthorized: HttpClient['onUnauthorized'];
 }
@@ -23,6 +25,7 @@ export function createApiClient(fetchImpl: FetchLike): ApiClient {
     rooms: createRoomsApi(http),
     social: createSocialApi(http),
     messaging: createMessagingApi(http),
+    attachments: createAttachmentsApi(http),
     presence: createPresenceApi(http),
     onUnauthorized: http.onUnauthorized,
   };

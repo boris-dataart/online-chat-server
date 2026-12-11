@@ -306,7 +306,16 @@
   font-style: italic;
 }
 
+.pageTitleRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
 .scroll {
+  /* The message list scrolls itself (useTimelineScroll), so the browser must not also adjust scrollTop. */
+  overflow-anchor: none;
   flex: 1 1 auto;
   min-height: 0;
   min-width: 0;

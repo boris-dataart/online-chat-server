@@ -365,6 +365,9 @@ internal sealed partial class MessageService(
             .Select(c => new
             {
                 c.Id,
+                c.Kind,
+                c.RoomId,
+                Peer = c.DirectUserLowId == user ? c.DirectUserHighId : c.DirectUserLowId,
                 Count = db.Messages
                     .Where(m => m.ConversationId == c.Id
                                 && m.AuthorId != user
@@ -378,7 +381,9 @@ internal sealed partial class MessageService(
             .Where(x => x.Count > 0)
             .ToListAsync(ct);
 
-        return new UnreadDto(counts.Select(x => new UnreadItemDto(x.Id, x.Count)).ToList());
+        return new UnreadDto(counts.Select(x => x.Kind == ConversationKind.Room
+            ? new UnreadItemDto(x.Id, x.Count, "room", x.RoomId, null)
+            : new UnreadItemDto(x.Id, x.Count, "direct", null, x.Peer)).ToList());
     }
 
     // --- helpers -------------------------------------------------------------------------------

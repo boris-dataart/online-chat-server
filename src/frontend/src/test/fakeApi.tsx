@@ -2,6 +2,7 @@ import { render } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { vi, type Mock } from 'vitest';
+import type { AttachmentsApi } from '../api/attachments';
 import { ApiContext, type ApiClient } from '../api/client';
 import { ApiError } from '../api/errors';
 import type { CurrentUser, IdentityApi, SessionInfo } from '../api/identity';
@@ -14,7 +15,7 @@ import { AuthProvider } from '../auth/AuthProvider';
 import { AppData } from '../shell/AppData';
 import { RealtimeContext } from '../realtime/RealtimeProvider';
 import type { HubEventHandler, HubEventName, HubManager } from '../realtime/hubClient';
-import type { HubEventPayloads } from '../realtime/events';
+import type { AttachmentDto, HubEventPayloads, MessageDto } from '../realtime/events';
 
 export const alice: CurrentUser = { userId: 'u-alice', username: 'alice', email: 'alice@example.com' };
 
@@ -26,6 +27,7 @@ export interface FakeApi extends ApiClient {
   rooms: Mocked<RoomsApi>;
   social: Mocked<SocialApi>;
   messaging: Mocked<MessagingApi>;
+  attachments: Mocked<AttachmentsApi>;
   presence: Mocked<PresenceApi>;
   /** Simulates a 401 on a session-protected call. */
   fireUnauthorized(): void;
@@ -86,8 +88,23 @@ export function createFakeApi(user: CurrentUser | null = null): FakeApi {
       .mockImplementation((roomId) =>
         Promise.resolve<ConversationDto>({ id: `c-${roomId}`, kind: 'room', roomId, otherUserId: null, access: 'readwrite' }),
       ),
-    messages: vi.fn<MessagingApi['messages']>().mockResolvedValue({ messages: [], nextBefore: null }),
+    history: vi.fn<MessagingApi['history']>().mockResolvedValue({ messages: [], nextBefore: null }),
+    send: vi.fn<MessagingApi['send']>().mockImplementation((conversationId, request) =>
+      Promise.resolve(message({ id: 9_000, conversationId, authorId: alice.userId, authorName: alice.username, text: request.text ?? null })),
+    ),
+    edit: vi.fn<MessagingApi['edit']>().mockImplementation((conversationId, id, text) =>
+      Promise.resolve(message({ id, conversationId, authorId: alice.userId, authorName: alice.username, text, editedAt: '2026-01-01T10:05:00Z' })),
+    ),
+    remove: vi.fn<MessagingApi['remove']>().mockResolvedValue(undefined),
+    markRead: vi.fn<MessagingApi['markRead']>().mockResolvedValue(undefined),
+    unread: vi.fn<MessagingApi['unread']>().mockResolvedValue({ conversations: [] }),
   } as Mocked<MessagingApi>;
+  const attachments = {
+    upload: vi.fn<AttachmentsApi['upload']>().mockImplementation((_conversationId, file) =>
+      Promise.resolve(attachment({ fileName: file.name, sizeBytes: file.size })),
+    ),
+    downloadUrl: vi.fn<AttachmentsApi['downloadUrl']>().mockImplementation((id) => `/api/attachments/${id}`),
+  } as Mocked<AttachmentsApi>;
   const presence = {
     snapshot: vi.fn<PresenceApi['snapshot']>().mockResolvedValue({ users: [] }),
   } as Mocked<PresenceApi>;
@@ -99,6 +116,7 @@ export function createFakeApi(user: CurrentUser | null = null): FakeApi {
     rooms,
     social,
     messaging,
+    attachments,
     presence,
     onUnauthorized(listener) {
       listeners.add(listener);
@@ -107,6 +125,51 @@ export function createFakeApi(user: CurrentUser | null = null): FakeApi {
     fireUnauthorized() {
       for (const listener of [...listeners]) listener();
     },
+  };
+}
+
+let attachmentSeq = 0;
+
+export function attachment(overrides: Partial<AttachmentDto> = {}): AttachmentDto {
+  attachmentSeq += 1;
+  return {
+    id: `a-${attachmentSeq}`,
+    fileName: 'notes.txt',
+    contentType: 'application/octet-stream',
+    sizeBytes: 12,
+    isImage: false,
+    comment: null,
+    ...overrides,
+  };
+}
+
+export function message(overrides: Partial<MessageDto> = {}): MessageDto {
+  const id = overrides.id ?? 1;
+  return {
+    id,
+    conversationId: 'c-1',
+    authorId: 'u-bob',
+    authorName: 'bob',
+    text: `message ${id}`,
+    createdAt: new Date(Date.UTC(2026, 0, 1, 10, 0, 0) + id * 1000).toISOString(),
+    editedAt: null,
+    replyTo: null,
+    attachments: [],
+    ...overrides,
+  };
+}
+
+/**
+ * `count` messages with ids 1..count, served newest-first in pages like the server's keyset paging
+ * (ADR-0009: `id < before`, newest first, `nextBefore` is the oldest id of the page or null at the start).
+ */
+export function pagedHistory(count: number, conversationId = 'c-1') {
+  return (before?: number, limit = 50) => {
+    const newest = before === undefined ? count : Math.min(count, before - 1);
+    const oldest = Math.max(1, newest - limit + 1);
+    const messages: MessageDto[] = [];
+    for (let id = newest; id >= oldest; id -= 1) messages.push(message({ id, conversationId }));
+    return { messages, nextBefore: oldest > 1 ? oldest : null };
   };
 }
 

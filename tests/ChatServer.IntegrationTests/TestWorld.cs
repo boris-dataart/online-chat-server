@@ -19,7 +19,7 @@ internal sealed record MessageView(
 
 internal sealed record HistoryView(List<MessageView> Messages, long? NextBefore);
 
-internal sealed record UnreadItem(Guid ConversationId, int Count);
+internal sealed record UnreadItem(Guid ConversationId, int Count, string Kind, Guid? RoomId, Guid? OtherUserId);
 
 internal sealed record UnreadView(List<UnreadItem> Conversations);
 

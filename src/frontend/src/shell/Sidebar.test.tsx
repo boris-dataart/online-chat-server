@@ -1,7 +1,8 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { alice, createFakeApi, friend, member, renderApp, room } from '../test/fakeApi';
+import { act } from '@testing-library/react';
+import { alice, createFakeApi, createFakeHub, friend, member, renderApp, room } from '../test/fakeApi';
 
 function setup() {
   const api = createFakeApi(alice);
@@ -85,6 +86,25 @@ describe('Sidebar', () => {
     expect(within(bob).getByText('◐')).toHaveAttribute('aria-hidden', 'true');
     expect(within(bob).getByText('AFK')).toBeInTheDocument();
     expect(within(await within(sidebar).findByRole('link', { name: /carol/ })).getByText('offline')).toBeInTheDocument();
+  });
+
+  it('INV04_INV30_INV32_a_contact_goes_online_then_AFK_then_offline_as_pushes_arrive', async () => {
+    const hub = createFakeHub();
+    renderApp(setup(), '/', hub);
+    const bob = await within(await sidebarOf()).findByRole('link', { name: /bob/ });
+    expect(within(bob).getByText('AFK')).toBeInTheDocument(); // from the friends list
+
+    act(() => hub.emit('PresenceChanged', { userId: 'u-bob', status: 'online' }));
+    expect(await within(bob).findByText('online')).toBeInTheDocument();
+    expect(within(bob).getByText('●')).toBeInTheDocument();
+
+    act(() => hub.emit('PresenceChanged', { userId: 'u-bob', status: 'afk' }));
+    expect(await within(bob).findByText('AFK')).toBeInTheDocument();
+    expect(within(bob).queryByText('online')).not.toBeInTheDocument();
+
+    act(() => hub.emit('PresenceChanged', { userId: 'u-bob', status: 'offline' }));
+    expect(await within(bob).findByText('offline')).toBeInTheDocument();
+    expect(within(bob).getByText('○')).toBeInTheDocument();
   });
 
   it('shows the invitation count and opens the private rooms page', async () => {

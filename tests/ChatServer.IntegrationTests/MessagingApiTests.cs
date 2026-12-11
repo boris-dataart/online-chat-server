@@ -474,6 +474,30 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV83_unread_item_identifies_the_room_or_the_direct_peer()
+    {
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        await _w.SendAsync(alice, dm.Id, "hi bob");
+
+        var owner = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, bob);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+        await _w.SendAsync(owner, room.Id, "hi room");
+
+        var unread = await UnreadAsync(bob);
+        var direct = Assert.Single(unread.Conversations, c => c.ConversationId == dm.Id);
+        Assert.Equal("direct", direct.Kind);
+        Assert.Equal(alice.Id, direct.OtherUserId);
+        Assert.Null(direct.RoomId);
+
+        var roomItem = Assert.Single(unread.Conversations, c => c.ConversationId == room.Id);
+        Assert.Equal("room", roomItem.Kind);
+        Assert.Equal(roomId, roomItem.RoomId);
+        Assert.Null(roomItem.OtherUserId);
+    }
+
+    [Fact]
     public async Task INV83_a_marker_below_the_cap_is_respected_in_a_room()
     {
         var owner = await _w.UserAsync();
