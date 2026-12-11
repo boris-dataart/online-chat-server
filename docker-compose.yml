@@ -57,6 +57,10 @@ services:
       # The web container proxies the browser's requests; trust X-Forwarded-For from it (and only it) so the
       # Sessions screen shows the browser's IP, not the proxy's (ADR-0016).
       ForwardedHeaders__TrustedProxy: ${FORWARDED_HEADERS_TRUSTED_PROXY:-web}
+      # The browser origin that may open the hub (ADR-0036, INV-24): a hub request from any other Origin is refused 403, so a page
+      # on another port or sub-domain of this host cannot use the session cookie. Defaults to the web client on localhost:WEB_HTTP_PORT;
+      # set it to the public origin when the chat is served under its own host name.
+      Hub__AllowedOrigins__0: ${HUB_ALLOWED_ORIGIN:-http://localhost:${WEB_HTTP_PORT:-8081}}
       # Per-client-IP limits on the authentication endpoints (ADR-0029 §1, ADR-0026). On Docker Desktop every browser arrives
       # from one gateway address, so these budgets are shared by the whole network and the defaults are generous.
       RateLimiting__WindowSeconds: ${RATE_LIMITING_WINDOW_SECONDS:-60}

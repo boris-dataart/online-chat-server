@@ -93,6 +93,19 @@ public sealed partial class ComposeDefaultsTests
     }
 
     [Fact]
+    public void INV90_INV24_hub_allowed_origin_defaults_to_the_web_client_port()
+    {
+        // ADR-0036: a moved WEB_HTTP_PORT must not leave the hub refusing the web client's own origin.
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+        var env = File.ReadAllText(Path.Combine(RepositoryRoot(), ".env.example"));
+
+        Assert.Contains("Hub__AllowedOrigins__0: ${HUB_ALLOWED_ORIGIN:-http://localhost:${WEB_HTTP_PORT:-8081}}", compose, StringComparison.Ordinal);
+        // Documented but commented out, so a copied .env does not pin the origin while WEB_HTTP_PORT moves.
+        Assert.Contains("\n# HUB_ALLOWED_ORIGIN=http://localhost:8081\n", env, StringComparison.Ordinal);
+        Assert.DoesNotContain("\nHUB_ALLOWED_ORIGIN=", env, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void INV90_web_service_has_a_defaulted_port_and_waits_for_a_healthy_chatserver()
     {
         var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));

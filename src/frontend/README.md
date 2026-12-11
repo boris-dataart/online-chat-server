@@ -16,11 +16,13 @@ The browser UI for the chat server. It is a React 19, TypeScript and Vite single
 **For development**, with hot reload:
 
 ```bash
-docker compose up --build chatserver   # API and hub on :8080
+HUB_ALLOWED_ORIGIN=http://localhost:5173 docker compose up --build chatserver   # API and hub on :8080
 cd src/frontend
 npm ci
 npm run dev                            # http://localhost:5173, proxies /api and /hubs to :8080
 ```
+
+The Vite proxy keeps the browser's `Origin` (`http://localhost:5173`), and the hub accepts only the origins in `HUB_ALLOWED_ORIGIN` (ADR-0036), so without that variable every hub request answers 403 and live updates stop. A Host started with `dotnet run` (Development) already allows :5173.
 
 `CHAT_API_URL` points the dev proxy at another API, for example `CHAT_API_URL=http://localhost:5080 npm run dev`.
 
