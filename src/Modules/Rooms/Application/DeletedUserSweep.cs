@@ -85,7 +85,8 @@ internal sealed partial class RoomsDeletedUserSweep(
                 return 0; // gone already; an owner-less room is deleted whole, never stripped of its owner row
             }
 
-            removedMembers = await db.Members.Where(m => m.RoomId == roomId && ghosts.Contains(m.UserId)).Select(m => m.UserId).ToListAsync(ct);
+            var memberships = await db.Members.Where(m => m.RoomId == roomId && ghosts.Contains(m.UserId)).Select(m => new { m.UserId, m.JoinedAt }).ToListAsync(ct);
+            removedMembers = memberships.ConvertAll(m => m.UserId);
             removedInvitees = await db.Invitations
                 .Where(i => i.RoomId == roomId && (ghosts.Contains(i.InviteeId) || ghosts.Contains(i.InviterId)))
                 .Select(i => i.InviteeId).ToListAsync(ct);
@@ -97,9 +98,10 @@ internal sealed partial class RoomsDeletedUserSweep(
                 return 0;
             }
 
-            foreach (var id in removedMembers)
+            foreach (var membership in memberships)
             {
-                await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), new UserId(id), RemovedBy: null, Banned: false), ct);
+                await outbox.EnqueueAsync(
+                    new RoomMemberRemoved(new RoomId(roomId), new UserId(membership.UserId), RemovedBy: null, Banned: false, membership.JoinedAt), ct);
             }
 
             await tx.CommitAsync(ct);

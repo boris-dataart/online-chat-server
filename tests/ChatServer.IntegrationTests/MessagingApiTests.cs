@@ -782,6 +782,36 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV68_a_hub_join_is_tagged_with_its_membership_so_a_removal_ends_only_that_membership_and_older_ones()
+    {
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+        var conversation = new ConversationId(room.Id);
+        var joinedAt = new DateTimeOffset(DateTime.SpecifyKind(
+            await fx.ScalarAsync<DateTime>("SELECT joined_at FROM rooms.room_members WHERE room_id = $1 AND user_id = $2", roomId, member.Id), DateTimeKind.Utc));
+
+        await using var connection = _w.Connect(member);
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+        await connection.InvokeAsync("JoinConversation", room.Id, TestContext.Current.CancellationToken);
+        var subscriptions = fx.Factory.Services.GetRequiredService<ConversationSubscriptions>();
+        Assert.Single(subscriptions.ConnectionsOf(new UserId(member.Id), conversation));
+
+        // The member row is gone, so the handler cannot tell the event stale; the tab's tag decides (ADR-0040).
+        await fx.ExecuteAsync("DELETE FROM rooms.room_members WHERE room_id = $1 AND user_id = $2", roomId, member.Id);
+
+        await fx.Factory.Services.PublishFromRoomsAsync(
+            new RoomMemberRemoved(new RoomId(roomId), new UserId(member.Id), RemovedBy: null, Banned: false, joinedAt.AddHours(-1)));
+        Assert.Single(subscriptions.ConnectionsOf(new UserId(member.Id), conversation)); // an older membership ended: this tab stays
+
+        await fx.Factory.Services.PublishFromRoomsAsync(
+            new RoomMemberRemoved(new RoomId(roomId), new UserId(member.Id), RemovedBy: null, Banned: false, joinedAt));
+        Assert.Empty(subscriptions.ConnectionsOf(new UserId(member.Id), conversation)); // its own membership ended: the tab goes
+    }
+
+    [Fact]
     public async Task Dm_peer_gets_a_user_level_notification_even_when_not_viewing_the_conversation()
     {
         var (alice, bob, dm) = await FriendsWithDmAsync();

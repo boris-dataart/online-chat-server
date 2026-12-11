@@ -25,10 +25,15 @@ public interface IRealtimeNotifier
     Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken);
 
     /// <summary>
-    /// Drops every open tab of <paramref name="userId"/> from the conversation group at once, so a user who lost
+    /// Drops the open tabs of <paramref name="userId"/> from the conversation group at once, so a user who lost
     /// access stops receiving its messages immediately (INV-68).
+    /// <paramref name="membershipVersion"/> is the version of the membership that ended (<c>RoomMemberRemoved.MembershipVersion</c>).
+    /// Only tabs whose subscription was granted under that membership or an older one are dropped; a tab subscribed under a later
+    /// membership is left alone. The check and the removal are one step, so a rejoin racing the removal cannot be undone (ADR-0040).
+    /// Null drops every tab of the user.
     /// </summary>
-    Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken);
+    Task RemoveUserFromConversationAsync(
+        ConversationId conversationId, UserId userId, DateTimeOffset? membershipVersion, CancellationToken cancellationToken);
 
     /// <summary>
     /// Drops every open tab of every user from the conversation group, for a conversation that no longer exists

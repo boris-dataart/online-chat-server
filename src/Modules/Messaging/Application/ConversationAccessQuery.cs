@@ -18,32 +18,43 @@ internal sealed class ConversationAccessQuery(
 {
     public async Task<ConversationAccess> GetAccessAsync(
         ConversationId conversationId, UserId userId, CancellationToken cancellationToken)
+        => (await GetGrantAsync(conversationId, userId, cancellationToken)).Access;
+
+    /// <summary>
+    /// The one decision behind both members of the contract. For a room the access and the membership version come from a
+    /// single reading of the membership (null version = not a member, so denied), so a subscription never carries a version
+    /// that was not checked together with its access (ADR-0040).
+    /// </summary>
+    public async Task<ConversationGrant> GetGrantAsync(
+        ConversationId conversationId, UserId userId, CancellationToken cancellationToken)
     {
         var conversation = await db.Conversations.AsNoTracking()
             .SingleOrDefaultAsync(c => c.Id == conversationId.Value, cancellationToken);
 
         if (conversation is null)
         {
-            return ConversationAccess.Denied;
+            return ConversationGrant.Denied;
         }
 
         return conversation.Kind switch
         {
-            ConversationKind.Room => await RoomAccessAsync(conversation, userId, cancellationToken),
-            ConversationKind.Direct => await DirectAccessAsync(conversation, userId, cancellationToken),
-            _ => ConversationAccess.Denied,
+            ConversationKind.Room => await RoomGrantAsync(conversation, userId, cancellationToken),
+            ConversationKind.Direct => new ConversationGrant(await DirectAccessAsync(conversation, userId, cancellationToken), null),
+            _ => ConversationGrant.Denied,
         };
     }
 
-    private async Task<ConversationAccess> RoomAccessAsync(Conversation conversation, UserId userId, CancellationToken ct)
+    private async Task<ConversationGrant> RoomGrantAsync(Conversation conversation, UserId userId, CancellationToken ct)
     {
         if (conversation.RoomId is not { } roomId)
         {
-            return ConversationAccess.Denied;
+            return ConversationGrant.Denied;
         }
 
-        var role = await rooms.GetRoleAsync(new RoomId(roomId), userId, ct);
-        return role == RoomRole.None ? ConversationAccess.Denied : ConversationAccess.ReadWrite;
+        // Null exactly when the role would be None (not a member, banned, no such room): fail closed.
+        return await rooms.GetMembershipVersionAsync(new RoomId(roomId), userId, ct) is { } version
+            ? new ConversationGrant(ConversationAccess.ReadWrite, version)
+            : ConversationGrant.Denied;
     }
 
     private async Task<ConversationAccess> DirectAccessAsync(Conversation conversation, UserId userId, CancellationToken ct)

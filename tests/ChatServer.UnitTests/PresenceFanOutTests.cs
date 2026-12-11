@@ -177,7 +177,7 @@ public sealed class PresenceFanOutTests
         public Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken)
             => Task.CompletedTask;
 
-        public Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken)
+        public Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, DateTimeOffset? membershipVersion, CancellationToken cancellationToken)
             => Task.CompletedTask;
 
         public Task CloseConversationAsync(ConversationId conversationId, CancellationToken cancellationToken)
