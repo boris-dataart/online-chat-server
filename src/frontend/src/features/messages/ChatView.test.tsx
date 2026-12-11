@@ -578,7 +578,7 @@ describe('losing access (INV-51, INV-52, INV-68)', () => {
 
     expect(await screen.findByRole('img', { name: 'p.png' })).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
-    // No message action is offered in a read-only chat (spec §8.4).
+    // No message action is offered in a read-only chat (ADR-0029 §4).
     expect(screen.queryByRole('button', { name: /Actions for the message/ })).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
     expect(api.messaging.send).not.toHaveBeenCalled();

@@ -26,7 +26,7 @@ type Status = { tone: 'success' | 'error'; text: string } | null;
 /**
  * Contacts (spec §2.3): add by username, answer requests, remove friends, block and unblock users.
  * A request needs the recipient's confirmation (INV-40). Blocking ends the friendship and freezes
- * the personal chat; unblocking does not restore the friendship (INV-41, spec §8.2).
+ * the personal chat; unblocking does not restore the friendship (INV-41, ADR-0029 §2).
  */
 export function ContactsPage() {
   const { social } = useApi();
