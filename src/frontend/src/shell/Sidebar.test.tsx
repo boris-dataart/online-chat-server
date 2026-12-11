@@ -49,6 +49,44 @@ describe('Sidebar', () => {
     expect(within(sidebar).getByRole('link', { name: /bob/ })).toBeInTheDocument();
   });
 
+  it('INV83_a_folded_group_still_shows_every_room_and_contact_with_unread_messages', async () => {
+    // Spec §2.7.1, §4.4: the indicator sits near the room or contact name, so compaction (§4.1.1) folds away only
+    // what has nothing new.
+    const user = userEvent.setup();
+    const api = setup();
+    api.rooms.mine.mockResolvedValue([
+      room({ id: 'r-1', name: 'general', visibility: 'Public' }),
+      room({ id: 'r-2', name: 'random', visibility: 'Public' }),
+      room({ id: 'r-4', name: 'quiet', visibility: 'Public' }),
+      room({ id: 'r-3', name: 'core-team', visibility: 'Private' }),
+    ]);
+    api.messaging.unread.mockResolvedValue({
+      conversations: [
+        { conversationId: 'c-r-2', count: 3, kind: 'room', roomId: 'r-2', otherUserId: null },
+        { conversationId: 'c-r-3', count: 1, kind: 'room', roomId: 'r-3', otherUserId: null },
+        { conversationId: 'c-direct-u-bob', count: 4, kind: 'direct', roomId: null, otherUserId: 'u-bob' },
+      ],
+    });
+    renderApp(api, '/rooms/r-1');
+    const sidebar = await sidebarOf();
+
+    expect(within(sidebar).getByRole('button', { name: 'Public Rooms' })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(sidebar).getByRole('button', { name: 'Private Rooms' })).toHaveAttribute('aria-expanded', 'false');
+    const random = await within(sidebar).findByRole('link', { name: /random/ });
+    expect(within(random).getByRole('img', { name: '3 unread messages' })).toBeInTheDocument();
+    const coreTeam = within(sidebar).getByRole('link', { name: /core-team/ });
+    expect(within(coreTeam).getByRole('img', { name: '1 unread message' })).toBeInTheDocument();
+    expect(within(sidebar).getByRole('link', { name: /general/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(sidebar).queryByRole('link', { name: /quiet/ })).not.toBeInTheDocument();
+
+    // A contact group folded by hand keeps its unread entries too.
+    await user.click(within(sidebar).getByRole('button', { name: 'Friends' }));
+    expect(within(sidebar).getByRole('button', { name: 'Friends' })).toHaveAttribute('aria-expanded', 'false');
+    const bob = within(sidebar).getByRole('link', { name: /bob/ });
+    expect(within(bob).getByRole('img', { name: '4 unread messages' })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('link', { name: /carol/ })).not.toBeInTheDocument();
+  });
+
   it('manual_toggle_applies_only_while_a_room_is_open', async () => {
     const user = userEvent.setup();
     renderApp(setup(), '/rooms/r-1');
