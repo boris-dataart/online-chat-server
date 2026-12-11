@@ -184,13 +184,82 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         var tokenA = await SignInAsync(email);
         var tokenB = await SignInAsync(email);
 
-        using var signOut = await Send(HttpMethod.Post, "/api/identity/sign-out", tokenA);
+        using var signOut = await Send(HttpMethod.Post, "/api/identity/sign-out", tokenA, requestedWith: "chat-web");
         Assert.Equal(HttpStatusCode.NoContent, signOut.StatusCode);
 
         using var a = await Get("/api/identity/me", tokenA);
         using var b = await Get("/api/identity/me", tokenB);
         Assert.Equal(HttpStatusCode.Unauthorized, a.StatusCode);
         Assert.Equal(HttpStatusCode.OK, b.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("XMLHttpRequest")]
+    [InlineData("Chat-Web")]
+    [InlineData("chat-web, chat-web")]
+    public async Task INV24_sign_out_without_the_custom_header_is_refused_and_the_session_stays_valid(string? requestedWith)
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var token = await SignInAsync(email);
+
+        using var signOut = await Send(HttpMethod.Post, "/api/identity/sign-out", token, requestedWith: requestedWith);
+
+        Assert.Equal(HttpStatusCode.BadRequest, signOut.StatusCode);
+        Assert.Equal("identity.sign_out_header_required", await ProblemCode(signOut));
+        Assert.False(signOut.Headers.Contains("Set-Cookie"), "a refused sign-out must not clear the cookie");
+        using var me = await Get("/api/identity/me", token);
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+        Assert.Equal(0L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id WHERE u.normalized_email = upper($1) AND s.revoked_at IS NOT NULL", email));
+    }
+
+    [Fact]
+    public async Task INV24_sign_out_with_the_header_sent_twice_is_refused()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var token = await SignInAsync(email);
+
+        using var client = fx.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/identity/sign-out", UriKind.Relative));
+        request.Headers.Add("Cookie", $"chat_session={token}");
+        request.Headers.TryAddWithoutValidation("X-Requested-With", ["chat-web", "chat-web"]);
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var me = await Get("/api/identity/me", token);
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+    }
+
+    [Fact]
+    public async Task INV24_a_cross_site_form_post_cannot_sign_the_user_out()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var token = await SignInAsync(email);
+
+        using var client = fx.Factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/identity/sign-out", UriKind.Relative))
+        {
+            Content = new FormUrlEncodedContent([]),
+        };
+        request.Headers.Add("Cookie", $"chat_session={token}");
+        request.Headers.TryAddWithoutValidation("Origin", "http://localhost:9999");
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        using var me = await Get("/api/identity/me", token);
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+    }
+
+    [Fact]
+    public async Task INV24_sign_out_without_the_header_and_without_a_session_is_not_signed_in()
+    {
+        using var response = await Send(HttpMethod.Post, "/api/identity/sign-out", token: null);
+        Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
     [Fact]
@@ -288,7 +357,8 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         await RegisterAsync(email, name);
         var token = await SignInAsync(email);
         const string where = "user_id = (SELECT id FROM identity.users WHERE normalized_username = upper($1))";
-        await fx.ExecuteAsync($"UPDATE identity.sessions SET last_seen_at = now() - interval '1 hour' WHERE {where}", name);
+        // Created before it was last seen, so the session counts as used and only the 5-minute granularity decides the write.
+        await fx.ExecuteAsync($"UPDATE identity.sessions SET created_at = now() - interval '2 hours', last_seen_at = now() - interval '1 hour' WHERE {where}", name);
         var expiresBefore = await fx.ScalarAsync<string>($"SELECT expires_at::text FROM identity.sessions WHERE {where}", name);
 
         using var response = await Get("/api/identity/me", token);
@@ -296,6 +366,22 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
 
         Assert.Equal(expiresBefore, await fx.ScalarAsync<string>($"SELECT expires_at::text FROM identity.sessions WHERE {where}", name));
         Assert.True(await fx.ScalarAsync<bool>($"SELECT last_seen_at > now() - interval '1 minute' FROM identity.sessions WHERE {where}", name));
+    }
+
+    [Fact]
+    public async Task INV26_a_used_session_is_not_rewritten_within_the_granularity_window()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var token = await SignInAsync(email);
+        const string where = "user_id = (SELECT id FROM identity.users WHERE normalized_username = upper($1))";
+        await fx.ExecuteAsync($"UPDATE identity.sessions SET created_at = now() - interval '2 hours', last_seen_at = now() - interval '1 minute' WHERE {where}", name);
+        var before = await fx.ScalarAsync<string>($"SELECT last_seen_at::text FROM identity.sessions WHERE {where}", name);
+
+        using var response = await Get("/api/identity/me", token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Assert.Equal(before, await fx.ScalarAsync<string>($"SELECT last_seen_at::text FROM identity.sessions WHERE {where}", name));
     }
 
     [Fact]
@@ -602,10 +688,15 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
 
     private Task<HttpResponseMessage> Get(string path, string? token) => Send(HttpMethod.Get, path, token);
 
-    private async Task<HttpResponseMessage> Send(HttpMethod method, string path, string? token, object? body = null, string? userAgent = null)
+    private async Task<HttpResponseMessage> Send(HttpMethod method, string path, string? token, object? body = null, string? userAgent = null, string? requestedWith = null)
     {
         using var client = fx.Factory.CreateClient();
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
+        if (requestedWith is not null)
+        {
+            request.Headers.TryAddWithoutValidation("X-Requested-With", requestedWith);
+        }
+
         if (token is not null)
         {
             request.Headers.Add("Cookie", $"chat_session={token}");

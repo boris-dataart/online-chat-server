@@ -49,4 +49,27 @@ internal sealed class Session
         => value is null || value.Length <= max ? value : value[..max];
 
     public bool IsActive(DateTimeOffset now) => RevokedAt is null && ExpiresAt > now;
+
+    /// <summary>
+    /// "Used" means some request was authenticated by this session. Sign-in does not count: it starts the row with
+    /// <c>LastSeenAt == CreatedAt</c>, and the authentication handler is the only writer that moves it forward.
+    /// </summary>
+    public static bool HasBeenUsed(DateTimeOffset createdAt, DateTimeOffset lastSeenAt) => lastSeenAt > createdAt;
+
+    /// <summary>
+    /// The <c>LastSeenAt</c> to store for a request at <paramref name="now"/>. Always after <paramref name="createdAt"/>, so even a
+    /// request in the very instant of creation (a coarse or manual clock) leaves the session marked as used.
+    /// </summary>
+    public static DateTimeOffset UsedAt(DateTimeOffset createdAt, DateTimeOffset now)
+        => now > createdAt ? now : createdAt + MinimumUseStep;
+
+    /// <summary>Postgres stores microseconds; one microsecond is the smallest step that survives a round trip.</summary>
+    private static readonly TimeSpan MinimumUseStep = TimeSpan.FromTicks(TimeSpan.TicksPerMillisecond / 1000);
+
+    /// <summary>
+    /// True for a live session that never authenticated a request and is older than <paramref name="ttl"/>, which is what a
+    /// sign-in leaves when the browser refuses the cookie. Revoked sessions are not "unused": they follow the normal revocation path.
+    /// </summary>
+    public bool IsUnused(DateTimeOffset now, TimeSpan ttl)
+        => RevokedAt is null && !HasBeenUsed(CreatedAt, LastSeenAt) && CreatedAt + ttl <= now;
 }

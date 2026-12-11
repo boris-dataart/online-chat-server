@@ -36,6 +36,11 @@ public static class IdentityModule
         services.AddSingleton<IValidateOptions<SessionExpiryOptions>, SessionExpiryOptionsValidator>();
         services.AddScoped<ISessionExpirySource, SessionExpirySource>();
         services.AddHostedService<SessionExpiryWatcher>();
+        services.AddOptions<SessionSweepOptions>()
+            .Bind(configuration.GetSection(SessionSweepOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionSweepOptions>, SessionSweepOptionsValidator>();
+        services.AddHostedService<UnusedSessionSweeper>();
 
         services
             .AddAuthentication(SessionAuthentication.Scheme)

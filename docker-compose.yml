@@ -40,6 +40,8 @@ services:
       Presence__AfkThresholdSeconds: ${PRESENCE_AFK_THRESHOLD_SECONDS:-60}
       Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
       Sessions__ExpiryCheckIntervalMs: ${SESSIONS_EXPIRY_CHECK_INTERVAL_MS:-30000}
+      # A session that authenticates no request this long after sign-in (cookie refused by the browser) is deleted (spec 2.2.4).
+      Sessions__UnusedSessionTtlMinutes: ${SESSIONS_UNUSED_TTL_MINUTES:-10}
       # The web container proxies the browser's requests; trust X-Forwarded-For from it (and only it) so the
       # Sessions screen shows the browser's IP, not the proxy's (ADR-0016).
       ForwardedHeaders__TrustedProxy: ${FORWARDED_HEADERS_TRUSTED_PROXY:-web}
