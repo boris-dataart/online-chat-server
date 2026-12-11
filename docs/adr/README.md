@@ -35,3 +35,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0028](0028-email-delivery.md) | Email over SMTP (MailKit) through the Identity outbox; Mailpit in compose; `Email:Provider` defaults to `Smtp` so an unconfigured host refuses to start | Accepted |
 | [0029](0029-implementation-clarifications.md) | Rules the spec leaves open (field limits, ban and read-only chat behaviour, room roles, attachments, unread cap), moved out of `docs/spec.md` which is back to its baseline | Accepted |
 | [0030](0030-deleted-user-reconciliation-sweep.md) | Periodic reconciliation of references to deleted users in Rooms and Social (ghost rows, owner-less rooms) through `IUserDirectory.FindExistingIdsAsync`; fails closed, takes the normal room or pair lock | Accepted |
+| [0031](0031-draft-upload-sweep.md) | Sweep unsent draft uploads after 24 hours: row before file, skip claimed and attached rows (supersedes the "future cleanup sweep" of 0013) | Accepted |

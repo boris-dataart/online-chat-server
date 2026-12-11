@@ -41,7 +41,7 @@ internal sealed class Attachment
     /// <summary>
     /// The send that holds this draft while its message is being committed (ADR-0024). Cleared when the message is bound or
     /// the send gives up. A claim past <see cref="ClaimExpiresAt"/> no longer protects the draft. Always null once
-    /// <see cref="MessageId"/> is set. A draft sweep must skip rows that carry a claim (issue #27).
+    /// <see cref="MessageId"/> is set. The draft sweep skips claimed rows until the claim ran out before its cutoff (ADR-0031, <see cref="DraftRetention"/>).
     /// </summary>
     public Guid? ClaimToken { get; set; }
 
