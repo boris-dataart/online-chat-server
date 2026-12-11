@@ -12,5 +12,6 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="../../src/ChatServer.Host/ChatServer.Host.csproj" />
+    <ProjectReference Include="../ChatServer.LoadTests/ChatServer.LoadTests.csproj" />
   </ItemGroup>
 </Project>
