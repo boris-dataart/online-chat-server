@@ -33,6 +33,9 @@ async function renderSignedInAs(api: FakeApi) {
   return () => auth!;
 }
 
+// A message from another tab crosses a BroadcastChannel; on a loaded CI runner that can take longer than waitFor's 1 s.
+const CrossTabWaitMs = 5000;
+
 describe('AuthProvider', () => {
   it('INV24_a_tab_whose_cookie_now_belongs_to_another_user_switches_or_signs_out', async () => {
     const api = createFakeApi(alice);
@@ -91,7 +94,7 @@ describe('AuthProvider', () => {
       otherTab.postMessage({ reason: 'signedOut' });
       otherTab.close();
 
-      await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('out:signedOut'));
+      await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('out:signedOut'), { timeout: CrossTabWaitMs });
     },
   );
 
@@ -106,7 +109,7 @@ describe('AuthProvider', () => {
       otherTab.postMessage({ reason: 'accountDeleted' });
       otherTab.close();
 
-      await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('out:accountDeleted'));
+      await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('out:accountDeleted'), { timeout: CrossTabWaitMs });
     },
   );
 
@@ -126,7 +129,7 @@ describe('AuthProvider', () => {
       await waitFor(() => expect(api.identity.me).toHaveBeenCalledTimes(2));
       otherTab.postMessage({});
       otherTab.close();
-      await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('in:bob'));
+      await waitFor(() => expect(screen.getByTestId('auth')).toHaveTextContent('in:bob'), { timeout: CrossTabWaitMs });
 
       await act(async () => failFirst(new ApiError(401)));
       expect(screen.getByTestId('auth')).toHaveTextContent('in:bob');

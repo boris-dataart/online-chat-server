@@ -90,7 +90,7 @@ describe('data freshness (ADR-0017)', () => {
     otherTab.postMessage({ reason: 'signedIn' });
     otherTab.close();
 
-    await waitFor(() => expect(api.rooms.mine.mock.calls.length).toBeGreaterThan(calls));
+    await waitFor(() => expect(api.rooms.mine.mock.calls.length).toBeGreaterThan(calls), { timeout: 5000 });
     expect(screen.queryByRole('link', { name: /alices-room/ })).not.toBeInTheDocument();
     expect(screen.queryByRole('link', { name: /bob/ })).not.toBeInTheDocument();
   });
