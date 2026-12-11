@@ -24,7 +24,7 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
         await using var a = await ConnectAsync(tokenA);
         await using var b = await ConnectAsync(tokenB);
 
-        using var response = await SendAsync(HttpMethod.Post, "/api/identity/sign-out", tokenA);
+        using var response = await SendAsync(HttpMethod.Post, "/api/identity/sign-out", tokenA, requestedWith: "chat-web");
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
 
         await a.ClosedAsync();
@@ -134,11 +134,16 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
         return cookie.Split(';')[0]["chat_session=".Length..];
     }
 
-    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string token, object? body = null)
+    private async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, string token, object? body = null, string? requestedWith = null)
     {
         using var client = fx.Factory.CreateClient();
         using var request = new HttpRequestMessage(method, new Uri(path, UriKind.Relative));
         request.Headers.Add("Cookie", $"chat_session={token}");
+        if (requestedWith is not null)
+        {
+            request.Headers.Add("X-Requested-With", requestedWith);
+        }
+
         if (body is not null)
         {
             request.Content = JsonContent.Create(body);
