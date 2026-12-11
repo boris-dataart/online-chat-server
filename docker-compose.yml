@@ -39,6 +39,8 @@ services:
       Attachments__MaxImageBytes: ${ATTACHMENTS_MAX_IMAGE_BYTES:-3145728}
       Presence__AfkThresholdSeconds: ${PRESENCE_AFK_THRESHOLD_SECONDS:-60}
       Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
+      Outbox__RetentionHours: ${OUTBOX_RETENTION_HOURS:-168}
+      Outbox__InboxRetentionHours: ${OUTBOX_INBOX_RETENTION_HOURS:-336}
       # The web container proxies the browser's requests; trust X-Forwarded-For from it (and only it) so the
       # Sessions screen shows the browser's IP, not the proxy's (ADR-0016).
       ForwardedHeaders__TrustedProxy: ${FORWARDED_HEADERS_TRUSTED_PROXY:-web}
