@@ -271,7 +271,7 @@ internal sealed class RoomsService(
             await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct); // memberships, bans, invitations cascade
 
             // Same transaction as the delete (INV-95): the purge (INV-70) cannot be lost, and RoomDeleted is first in
-            // delivery order so a failing per-member handler can never hold it back (spec §8.3).
+            // delivery order so a failing per-member handler can never hold it back (ADR-0029 §3).
             await outbox.EnqueueAsync(new RoomDeleted(new RoomId(roomId)), ct);
             foreach (var id in memberIds)
             {

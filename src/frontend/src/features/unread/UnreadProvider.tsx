@@ -22,7 +22,7 @@ const UnreadContext = createContext<UnreadStore | null>(null);
 const ChannelName = 'chat-unread';
 
 /**
- * Unread counts for the sidebar (spec §2.7.1, §8.4).
+ * Unread counts for the sidebar (spec §2.7.1, ADR-0029 §4).
  *
  * Source of truth: `GET /api/messaging/unread` (30 s, focus, reconnect: ADR-0017). Between refreshes the store patches
  * itself: a personal-chat push (`MessageNotification`) adds one, and reading a chat clears it, here (`clear`), in the
