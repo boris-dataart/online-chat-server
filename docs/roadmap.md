@@ -24,7 +24,8 @@ Moved out of `CLAUDE.md` so the always-loaded instructions stay small. Update th
 - Email delivery (done): password-reset mail over SMTP through the Identity outbox, Mailpit in compose, startup guard for an unconfigured relay (ADR-0028, INV-99, INV-100). Production still needs a provider account and SPF, DKIM and DMARC records for the sender's domain (operations).
 - Room unread push (done): members who are not viewing a room get one coalesced `UnreadChanged` hint per room per 1 s window, member ids from `IRoomMemberQuery`; load scenario `RoomUnreadFanout` (ADR-0032, issue #21).
 - Done: stale local unread count after a marker-triggered re-read (#34); the rooms and contacts sidebar stays on the left as drawn in Appendix A (ADR-0034).
-- In progress, not merged: keep unsent draft uploads until their room is deleted (supersedes the draft sweep of ADR-0031 and #27); hub Origin allow-list (#48).
+- Done: unsent draft uploads are kept until their room is deleted, as spec §5 requires. The draft sweep of ADR-0031 (#27) is removed, and an upload that races its room's deletion undoes itself (ADR-0035, INV-101, PR #59).
+- In progress, not merged: hub Origin allow-list (#48, PR #58).
 - Next, open issues: #55 per-account sign-in throttling, #26 atomic stale-retry guards in outbox handlers. Every open "Known gaps" bullet in `docs/invariants.md` links its GitHub issue (label `gap`); deliberate ones are under "Accepted trade-offs" (ADR-0020).
 
 **Process and repo (done):** dev-loop scripts and incremental Stop hook, main branch protection, README.
