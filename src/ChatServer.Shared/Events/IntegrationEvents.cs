@@ -36,6 +36,13 @@ public abstract record IntegrationEvent : IIntegrationEvent
 /// <summary>Identity: account removed (INV-25). Rooms deletes owned rooms and memberships; Social drops relations.</summary>
 public sealed record UserDeleted(UserId UserId) : IntegrationEvent, IDurableIntegrationEvent;
 
+/// <summary>
+/// Identity: a password reset was requested for a registered email (INV-99). Identity's own handler mails the link.
+/// It is written to the outbox in the transaction that issues the token, so the mail survives a crash or a mail-server outage.
+/// <paramref name="Token"/> is the one-time secret: it is usable for at most an hour and once, so a row older than that holds nothing live.
+/// </summary>
+public sealed record PasswordResetRequested(UserId UserId, string Email, string Username, string Token) : IntegrationEvent, IDurableIntegrationEvent;
+
 /// <summary>Rooms: room deleted (INV-70). Messaging deletes the room conversation and its messages.</summary>
 public sealed record RoomDeleted(RoomId RoomId) : IntegrationEvent, IDurableIntegrationEvent;
 

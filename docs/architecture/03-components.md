@@ -36,6 +36,7 @@ C4Component
     Rel(presence, social, "IPresenceObserverSource")
     Rel(presence, rooms, "IPresenceObserverSource")
     Rel(identity, bus, "UserDeleted, SessionRevoked")
+    Rel(identity, identity, "PasswordResetRequested (own outbox, mailed over SMTP)")
     Rel(social, bus, "UserBanned, FriendshipEnded")
     Rel(rooms, bus, "RoomDeleted, RoomMemberRemoved")
     Rel(messaging, bus, "ConversationDeleted, MessageAttachmentsClaimed")
@@ -85,7 +86,7 @@ flowchart TB
 
 | Module | Schema | Owns | Provides (Shared contract) | Consumes |
 |---|---|---|---|---|
-| Identity | `identity` | users, sessions, password_reset_tokens, outbox_messages | `IUserDirectory`, session auth scheme; publishes `UserDeleted`, `SessionRevoked` (also when an open connection's session expires, ADR-0027) | `IOpenConnectionSessions` |
+| Identity | `identity` | users, sessions, password_reset_tokens, outbox_messages | `IUserDirectory`, session auth scheme; publishes `UserDeleted`, `PasswordResetRequested` (consumed by Identity itself to send the mail, ADR-0028), `SessionRevoked` (also when an open connection's session expires, ADR-0027) | `IOpenConnectionSessions` |
 | Social | `social` | friend_requests, friendships, user_bans, outbox_messages, inbox_messages | `IDirectChatPolicy` (state, and per-viewer standings in one batch for the former-contacts list, ADR-0025), `IPresenceObserverSource` (friends); publishes `UserBanned`, `FriendshipEnded` | `IUserDirectory`, `IPresenceTracker`, `IRealtimeNotifier` (`FriendRequestsChanged`, ADR-0022), `UserDeleted` |
 | Rooms | `rooms` | rooms, room_members, room_bans, room_invitations, outbox_messages, inbox_messages | `IRoomAccessQuery`, `IPresenceObserverSource` (co-members); publishes `RoomDeleted`, `RoomMemberRemoved` | `IUserDirectory`, `IDirectChatPolicy`, `IRealtimeNotifier` (`RoomAccessChanged`, `InvitationsChanged`, ADR-0022), `UserDeleted`, `UserBanned` |
 | Messaging | `messaging` | conversations, messages, read_markers, outbox_messages, inbox_messages | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessageAttachmentsClaimed`, `MessageDeleted` (no consumer yet) | `IRoomAccessQuery`, `IDirectChatPolicy`, `IUserDirectory`, `IAttachmentCatalog`, `IRealtimeNotifier`, `RoomDeleted`, `RoomMemberRemoved`, `UserBanned`, `FriendshipEnded` |

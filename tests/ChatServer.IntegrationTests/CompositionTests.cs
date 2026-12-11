@@ -31,6 +31,7 @@ public sealed class CompositionTests(ChatServerFixture fx)
             "ChatServer.Modules.Rooms.Application.UserDeletedHandler",
             "ChatServer.Modules.Social.Application.UserDeletedHandler",
         ],
+        [typeof(PasswordResetRequested)] = ["ChatServer.Modules.Identity.Application.PasswordResetRequestedHandler"],
         [typeof(SessionRevoked)] = ["ChatServer.Host.Realtime.SessionRevokedHandler"],
         [typeof(RoomDeleted)] = ["ChatServer.Modules.Messaging.Application.RoomDeletedHandler"],
         [typeof(RoomMemberRemoved)] = ["ChatServer.Modules.Messaging.Application.RoomMemberRemovedHandler"],

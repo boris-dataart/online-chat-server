@@ -127,7 +127,7 @@ public sealed class OutboxUnitTests
         var registry = new DurableEventRegistry();
 
         Assert.Equal(
-            ["ConversationDeleted", "FriendshipEnded", "MessageAttachmentsClaimed", "RoomDeleted", "RoomMemberRemoved", "UserBanned", "UserDeleted"],
+            ["ConversationDeleted", "FriendshipEnded", "MessageAttachmentsClaimed", "PasswordResetRequested", "RoomDeleted", "RoomMemberRemoved", "UserBanned", "UserDeleted"],
             registry.Types.Select(t => t.Name).Order().ToArray());
         Assert.All(registry.Types, t => Assert.Same(t, registry.Resolve(DurableEventRegistry.NameOf(t))));
         Assert.Null(registry.Resolve("PresenceChanged")); // ephemeral events are never stored

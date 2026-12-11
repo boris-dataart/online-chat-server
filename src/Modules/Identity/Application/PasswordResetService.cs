@@ -3,6 +3,8 @@ using ChatServer.Modules.Identity.Domain;
 using ChatServer.Modules.Identity.Infrastructure.Authentication;
 using ChatServer.Modules.Identity.Infrastructure.Persistence;
 using ChatServer.Shared.Errors;
+using ChatServer.Shared.Events;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using Microsoft.EntityFrameworkCore;
@@ -13,7 +15,7 @@ namespace ChatServer.Modules.Identity.Application;
 internal sealed class PasswordResetService(
     IdentityDbContext db,
     PasswordHashing hashing,
-    IEmailSender email,
+    ModuleOutbox<IdentityDbContext> outbox,
     TimeProvider clock)
 {
     public static readonly TimeSpan TokenLifetime = TimeSpan.FromHours(1);
@@ -48,15 +50,12 @@ internal sealed class PasswordResetService(
 
             db.PasswordResetTokens.Add(PasswordResetToken.Issue(user.Id, SessionTokens.Hash(token), now, TokenLifetime));
             await db.SaveChangesAsync(ct);
+
+            // The mail is an outbox row in this transaction (INV-99): token and mail commit together or not at all. Deliberately no
+            // outbox.DispatchAsync() here: the polling dispatcher sends within a second, and the request never waits on the mail server.
+            await outbox.EnqueueAsync(new PasswordResetRequested(new UserId(user.Id), user.Email, user.Username, token), ct);
             await tx.CommitAsync(ct);
         }
-
-        await email.SendAsync(
-            new EmailMessage(
-                user.Email,
-                "Reset your password",
-                $"Hello {user.Username},\n\nTo choose a new password open /reset-password?token={token}\nThe link works once and expires in 1 hour."),
-            ct);
     }
 
     /// <summary>Sets the new password. Existing sessions stay valid (spec §2.2.4, INV-24).</summary>

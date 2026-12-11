@@ -76,7 +76,7 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
         var token = await SignInAsync(account);
         await using var hub = await ConnectAsync(token);
         (await PostAnonymousAsync("/api/identity/password-reset/request", new { email = account.Email })).Dispose();
-        var resetToken = ResetTokenFor(account.Email);
+        var resetToken = await ResetTokenForAsync(account.Email);
 
         using var confirm = await PostAnonymousAsync("/api/identity/password-reset/confirm", new { token = resetToken, newPassword = "Reset-pass-123" });
         Assert.Equal(HttpStatusCode.NoContent, confirm.StatusCode);
@@ -158,8 +158,9 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
         return await client.PostAsJsonAsync(path, body, Ct);
     }
 
-    private string ResetTokenFor(string email)
+    private async Task<string> ResetTokenForAsync(string email)
     {
+        await fx.Factory.Services.DrainAsync();
         var outbox = fx.Factory.Services.GetRequiredService<ChatServer.Modules.Identity.Application.DevEmailOutbox>();
         var body = outbox.Messages.Last(m => m.To == email).Body;
         return System.Text.RegularExpressions.Regex.Match(body, "token=([A-Za-z0-9_-]+)").Groups[1].Value;
