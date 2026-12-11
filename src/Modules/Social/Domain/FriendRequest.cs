@@ -13,4 +13,12 @@ internal sealed class FriendRequest
     public string? Message { get; init; }
 
     public required DateTimeOffset CreatedAt { get; init; }
+
+    /// <summary>
+    /// Database-generated <c>least(from, to)</c> / <c>greatest(from, to)</c>. A unique index over the pair
+    /// guarantees that A→B and B→A can never both be pending, even under a race.
+    /// </summary>
+    public Guid PairLow { get; private set; }
+
+    public Guid PairHigh { get; private set; }
 }

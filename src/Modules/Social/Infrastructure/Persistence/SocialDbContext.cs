@@ -23,6 +23,9 @@ internal sealed class SocialDbContext(DbContextOptions<SocialDbContext> options)
             b.Property(r => r.Message).HasMaxLength(Limits.MaxFriendRequestTextLength);
             b.HasIndex(r => new { r.FromUserId, r.ToUserId }).IsUnique();
             b.HasIndex(r => r.ToUserId);
+            b.Property(r => r.PairLow).HasComputedColumnSql("least(from_user_id, to_user_id)", stored: true);
+            b.Property(r => r.PairHigh).HasComputedColumnSql("greatest(from_user_id, to_user_id)", stored: true);
+            b.HasIndex(r => new { r.PairLow, r.PairHigh }).IsUnique();
             b.ToTable(t => t.HasCheckConstraint("ck_friend_requests_not_self", "from_user_id <> to_user_id"));
         });
 

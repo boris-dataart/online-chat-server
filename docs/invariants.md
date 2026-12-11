@@ -13,9 +13,9 @@ and where it is enforced. Tests that guard an invariant put its id in the test n
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
 | INV-01 | Supports **300** simultaneously connected users on a single instance. | §1, §3.1 | Load `ConnectStorm` |
-| INV-02 | A room holds **≤ 1,000** participants. Users may join unlimited rooms. Sizing basis: about 20 rooms and 50 contacts per user. | §3.1 | `Limits.MaxRoomParticipants`; Domain *(Phase 2)*; Load `RoomFanout` |
+| INV-02 | A room holds **≤ 1,000** participants. Users may join unlimited rooms. Sizing basis: about 20 rooms and 50 contacts per user. | §3.1 | `Limits.MaxRoomParticipants`; `RoomPolicy.CanJoin` + room row lock in `RoomsService.JoinAsync` (Unit `INV02_*`, Int `INV02_*`); Load `RoomFanout` |
 | INV-03 | A sent message reaches connected recipients within **3 s** (p95). | §3.2 | Load `RoomFanout` |
-| INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); `PresenceChangedHandler` (Unit/Int `INV04_*`); Load `PresenceFlip` |
+| INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); `PresenceChangedHandler` (Unit/Int `INV04_*`); Load `PresenceFlip`. Observers come from `IPresenceObserverSource` in Social and Rooms (Int `PresenceObserverSourceTests`) |
 | INV-05 | Rooms with **≥ 10,000** messages stay usable. History is read with keyset paging on `(conversation_id, id DESC)`, never `OFFSET`. | §3.2, §3.3 | DB index on `messaging.messages`; `MessageService.HistoryAsync` (Int `INV05_*`); Load `HistoryScroll` |
 
 ## Size limits (spec §2.5.2, §3.4)
@@ -54,8 +54,8 @@ Limits are checked on the server and never trusted from the client. Configuratio
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-40 | A friendship exists only after the recipient confirms. Requests may carry optional text. | §2.3.2–2.3.3 | Domain *(Phase 2)* |
-| INV-41 | **User-to-user ban:** the banned user cannot contact the banner. The friendship ends. Existing DM history **stays visible but is frozen** (read-only). | §2.3.5, §5 | `DirectChatPolicy` → `Frozen`; `ConversationAccessQuery` → `ReadOnly` |
+| INV-40 | A friendship exists only after the recipient confirms. Requests may carry optional text. | §2.3.2–2.3.3 | `FriendRequestRules`, `SocialService` (Unit `INV40_*`, Int `INV40_*`) |
+| INV-41 | **User-to-user ban:** the banned user cannot contact the banner. The friendship ends. Existing DM history **stays visible but is frozen** (read-only). | §2.3.5, §5 | `DirectChatPolicy` → `Frozen`; `ConversationAccessQuery` → `ReadOnly`. The freeze is a live check, not event-driven: `UserBanned` has no handlers yet. Int `INV41_*` |
 | INV-42 | Personal messages may be sent only if the users are **friends and neither has banned the other**. | §2.3.6 | `DirectChatPolicy`; `ConversationAccessQuery` |
 | INV-43 | Personal dialogs have exactly two fixed participants and no admins. | §2.5.1 | DB `ck_conversations_shape` (canonical ordered pair) |
 
@@ -73,16 +73,16 @@ Limits are checked on the server and never trusted from the client. Configuratio
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-60 | Room names are unique (case-insensitive). | §2.4.2, §5 | DB unique `normalized_name` (Int `INV60_*`) |
+| INV-60 | Room names are unique (case-insensitive). | §2.4.2, §5 | DB unique `normalized_name`; `RoomName` (Unit `INV60_*`, Int `INV60_*`) |
 | INV-61 | Every room has exactly one owner. | §2.4.7 | DB `ux_room_members_single_owner` (Int `INV61_*`) |
-| INV-62 | The owner is always an admin and can never lose admin rights. | §2.4.7 | Role `Owner` ⊃ `Admin`; Domain *(Phase 2)* |
-| INV-63 | **The owner cannot leave their own room.** The owner can only delete it. | §2.4.5 | Domain *(Phase 2)*: `ConflictError` |
-| INV-64 | Admins may delete messages, remove or ban members, view bans and who issued them, unban, and remove admin rights from other admins **except the owner**. The owner may do all of that plus remove any admin or member and delete the room. | §2.4.7 | Domain *(Phase 2)* |
-| INV-65 | **Removal by an admin is a ban.** The user is removed, and a `room_bans` row records `banned_by` (required) and `banned_at`. | §2.4.8 | DB `banned_by NOT NULL` (Int `INV65_*`) |
-| INV-66 | A banned user cannot join or rejoin until removed from the ban list. A ban outranks any stale membership. | §2.4.3, §2.4.8 | `RoomAccessQuery` returns `None` when banned |
-| INV-67 | Private rooms never appear in the public catalog. They can be joined only by invitation. | §2.4.4, §2.4.9 | Domain *(Phase 2)* |
+| INV-62 | The owner is always an admin and can never lose admin rights. | §2.4.7 | Role `Owner` ⊃ `Admin`; `RoomPolicy` (Unit `INV62_*`, Int `INV64_INV62_*`) |
+| INV-63 | **The owner cannot leave their own room.** The owner can only delete it. | §2.4.5 | `RoomPolicy.CanLeave` → `ConflictError` (Unit `INV63_*`, Int `INV63_*`) |
+| INV-64 | Admins may delete messages, remove or ban members, view bans and who issued them, unban, and remove admin rights from other admins **except the owner**. The owner may do all of that plus remove any admin or member and delete the room. | §2.4.7 | `RoomPolicy` permission matrix (Unit `INV64_*`, Int `INV64_*`) |
+| INV-65 | **Removal by an admin is a ban.** The user is removed, and a `room_bans` row records `banned_by` (required) and `banned_at`. | §2.4.8 | DB `banned_by NOT NULL`; `RoomsService.RemoveMemberAsync` writes member delete + ban in one transaction (Int `INV65_INV66_*`) |
+| INV-66 | A banned user cannot join or rejoin until removed from the ban list. A ban outranks any stale membership. | §2.4.3, §2.4.8 | `RoomAccessQuery` returns `None` when banned; `RoomPolicy.CanJoin` (Unit `INV66_*`, Int `INV66_*`) |
+| INV-67 | Private rooms never appear in the public catalog. They can be joined only by invitation. | §2.4.4, §2.4.9 | `RoomPolicy.CanJoin`, catalog filter (Unit `INV67_*`, Int `INV67_*`) |
 | INV-68 | Losing room access means losing its messages, files and images in the UI and API immediately. | §2.4.8, §5 | `ConversationAccessQuery` (live check on every read/send/join); `RoomMemberRemovedHandler` drops live subscriptions (Int `INV68_*`) |
-| INV-70 | **Deleting a room** permanently deletes all its messages and all its files and images. | §2.4.6, §5 | `RoomDeleted` → Messaging → `ConversationDeleted` → Attachments (Int `INV70_*`) |
+| INV-70 | **Deleting a room** permanently deletes all its messages and all its files and images. | §2.4.6, §5 | `RoomDeleted` → Messaging → `ConversationDeleted` → Attachments (Int `INV70_*`; `RoomsService.DeleteAsync` is owner-only) |
 
 ## Messaging (spec §2.5)
 
@@ -107,6 +107,15 @@ Limits are checked on the server and never trusted from the client. Configuratio
 - **A-3.** Deleted messages are hard-deleted (§2.5.5: "not required to be recoverable").
 - **A-4.** A password reset revokes every session of the user, so anyone holding a stolen session is signed out. A password *change* revokes all sessions except the current one.
 - **A-5.** Deleting a message keeps its attachments stored and downloadable by current members, because §5 says files persist unless the room is deleted (ADR-0013).
+- **A-6.** A user may lift their own user-to-user ban. Unbanning does not restore the friendship.
+- **A-7.** Owner and admins may grant admin. Admins may revoke other admins (never themselves, never the owner); only the owner removes an admin from the room. An admin cannot remove another admin.
+- **A-8.** A friend request to someone who already sent you one returns 409 (`social.request_incoming`); it does not auto-accept.
+- **A-9.** Any room member may invite, private rooms only. Invitations don't count toward the 1,000 limit, and a room ban outranks an invitation.
+- **A-10.** Deleting a room publishes `RoomMemberRemoved` for each member, then `RoomDeleted`.
+- **A-11.** A banned user joining a public room gets 403 `rooms.banned`; for a private room the response is 404 so its existence does not leak.
+- **A-12.** A friend request that is blocked by a user-to-user ban returns 403 `social.contact_blocked` without saying which side banned (spec §2.3.5: "cannot contact in any way"). Room invitations do not consult user-to-user bans; Rooms would need a Shared contract for that, so it is deferred.
+- **A-13.** An unknown `RoomVisibility` value is treated as private everywhere (fail closed, INV-52), and the database rejects anything but 1 or 2.
+- **A-14.** Events are published after the commit (ADR-0006), so a failing handler can return 500 for a change that already committed (leave, remove, unfriend). `DeleteAsync` publishes `RoomDeleted` first so the content purge cannot be lost. The Phase 2 outbox closes the remaining gap.
 
 ## Known gaps (Identity slice)
 
@@ -117,4 +126,5 @@ Recorded so they are not mistaken for guarantees. Each needs its own change.
 - **Client IP behind a proxy.** The session IP is `RemoteIpAddress`; Host configures no forwarded-headers handling, so behind a reverse proxy the Sessions screen shows the proxy's address.
 - **Cookie is always `Secure`.** Works on `http://localhost` in Chrome and Firefox; any other plain-HTTP host needs TLS.
 - **Email enumeration.** Registration answers 409 for a taken email, and a reset request for a known email takes longer than for an unknown one.
-- **Owner-less room race.** A create-room request in flight while its owner's account is deleted could leave a room that nothing cleans up. To be closed when room creation lands (verify the owner through `IUserDirectory`).
+- **Handlers vs in-flight requests.** The `UserDeleted` handlers take no room or pair lock. A join, invite, friend request or accept already past authentication can still commit a ghost row (counted toward the 1,000 limit, listed as "Deleted user", returned as a presence observer) after the handler ran. Join, send, accept and ban re-check that the user exists under their lock, which narrows the window; a reconciliation sweep or the outbox closes it.
+- **Owner-less room race (narrowed).** Room creation now verifies the owner through `IUserDirectory`, but a create in flight at the exact moment the owner's account is deleted could still leave a room that nothing cleans up. Closing it fully needs the outbox or an owner re-check after commit.

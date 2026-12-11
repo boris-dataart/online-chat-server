@@ -18,6 +18,10 @@ internal sealed class UserDeletedHandler(RoomsDbContext db, IIntegrationEventPub
     {
         var user = integrationEvent.UserId;
 
+        // One transaction: a failure part-way must roll everything back, otherwise a retry would find the owned
+        // rooms already gone and never publish RoomDeleted, stranding their messages and files (INV-70).
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
         var ownedRoomIds = await db.Rooms.Where(r => r.OwnerId == user.Value).Select(r => r.Id).ToListAsync(cancellationToken);
         var ownedRoomMembers = ownedRoomIds.Count == 0
             ? []
@@ -31,14 +35,11 @@ internal sealed class UserDeletedHandler(RoomsDbContext db, IIntegrationEventPub
             .ToListAsync(cancellationToken);
 
         // Database first, notifications after the changes are committed.
-        await using (var tx = await db.Database.BeginTransactionAsync(cancellationToken))
-        {
-            await db.Rooms.Where(r => ownedRoomIds.Contains(r.Id)).ExecuteDeleteAsync(cancellationToken);
-            await db.Members.Where(m => m.UserId == user.Value).ExecuteDeleteAsync(cancellationToken);
-            await db.Invitations.Where(i => i.InviteeId == user.Value || i.InviterId == user.Value).ExecuteDeleteAsync(cancellationToken);
-            await db.Bans.Where(b => b.UserId == user.Value).ExecuteDeleteAsync(cancellationToken);
-            await tx.CommitAsync(cancellationToken);
-        }
+        await db.Rooms.Where(r => ownedRoomIds.Contains(r.Id)).ExecuteDeleteAsync(cancellationToken);
+        await db.Members.Where(m => m.UserId == user.Value).ExecuteDeleteAsync(cancellationToken);
+        await db.Invitations.Where(i => i.InviteeId == user.Value || i.InviterId == user.Value).ExecuteDeleteAsync(cancellationToken);
+        await db.Bans.Where(b => b.UserId == user.Value).ExecuteDeleteAsync(cancellationToken);
+        await tx.CommitAsync(cancellationToken);
 
         // RoomDeleted goes first: it starts the message and file purge (INV-70, INV-54), so a failing
         // notification later in this method can never strand an owned room's content. A failure in one

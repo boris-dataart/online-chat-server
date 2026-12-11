@@ -16,6 +16,8 @@ public static class RoomsModule
     {
         services.AddModuleDbContext<RoomsDbContext>(ModuleSchemas.Rooms);
         services.AddScoped<IRoomAccessQuery, RoomAccessQuery>();
+        services.AddScoped<RoomsService>();
+        services.AddScoped<IPresenceObserverSource, CoMemberPresenceObserverSource>();
         services.AddScoped<IIntegrationEventHandler<UserDeleted>, UserDeletedHandler>();
         return services;
     }
