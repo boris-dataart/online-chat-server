@@ -33,7 +33,7 @@ internal sealed class RecordingHandler<TEvent>(EventLog log) : IIntegrationEvent
 }
 
 /// <summary>A seeded user plus an HTTP client that carries their session cookie.</summary>
-public sealed class TestUser : IDisposable
+public sealed class SeededUser : IDisposable
 {
     public required UserId Id { get; init; }
 
@@ -75,13 +75,13 @@ public sealed class SocialRoomsHost
 
     public static EventLog Events => _log!;
 
-    public async Task<TestUser> NewUserAsync()
+    public async Task<SeededUser> NewUserAsync()
     {
         var (id, _, token) = await Fixture.CreateUserWithSessionAsync();
         var username = (await Fixture.ScalarAsync<string>("SELECT username FROM identity.users WHERE id = $1", id))!;
         var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Add("Cookie", $"chat_session={token}");
-        return new TestUser { Id = new UserId(id), Username = username, Client = client };
+        return new SeededUser { Id = new UserId(id), Username = username, Client = client };
     }
 
     public static async Task<T> WithScopeAsync<T>(Func<IServiceProvider, Task<T>> action)

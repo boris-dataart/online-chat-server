@@ -188,7 +188,7 @@ internal sealed class RoomsService(
         }
 
         // The room row is already gone, so a lost RoomDeleted could never be retried: publish it first so the
-        // content purge (INV-70) cannot be skipped by a failing per-member handler (assumption A-9).
+        // content purge (INV-70) cannot be skipped by a failing per-member handler (assumption A-10).
         await events.PublishAsync(new RoomDeleted(new RoomId(roomId)), ct);
         foreach (var id in memberIds)
         {

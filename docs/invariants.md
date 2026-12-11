@@ -15,14 +15,14 @@ and where it is enforced. Tests that guard an invariant put its id in the test n
 | INV-01 | Supports **300** simultaneously connected users on a single instance. | §1, §3.1 | Load `ConnectStorm` |
 | INV-02 | A room holds **≤ 1,000** participants. Users may join unlimited rooms. Sizing basis: about 20 rooms and 50 contacts per user. | §3.1 | `Limits.MaxRoomParticipants`; `RoomPolicy.CanJoin` + room row lock in `RoomsService.JoinAsync` (Unit `INV02_*`, Int `INV02_*`); Load `RoomFanout` |
 | INV-03 | A sent message reaches connected recipients within **3 s** (p95). | §3.2 | Load `RoomFanout` |
-| INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); Load `PresenceFlip`. Observers come from `IPresenceObserverSource` in Social and Rooms (ADR-0013, Int `PresenceObserverSourceTests`); the Presence fan-out itself is *Phase 2* |
-| INV-05 | Rooms with **≥ 10,000** messages stay usable. History is read with keyset paging on `(conversation_id, id DESC)`, never `OFFSET`. | §3.2, §3.3 | DB index on `messaging.messages`; Load `HistoryScroll` |
+| INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); `PresenceChangedHandler` (Unit/Int `INV04_*`); Load `PresenceFlip`. Observers come from `IPresenceObserverSource` in Social and Rooms (Int `PresenceObserverSourceTests`) |
+| INV-05 | Rooms with **≥ 10,000** messages stay usable. History is read with keyset paging on `(conversation_id, id DESC)`, never `OFFSET`. | §3.2, §3.3 | DB index on `messaging.messages`; `MessageService.HistoryAsync` (Int `INV05_*`); Load `HistoryScroll` |
 
 ## Size limits (spec §2.5.2, §3.4)
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-10 | Message text is **≤ 3 KB = 3,072 bytes of UTF-8** (bytes, not characters). | §2.5.2 | DB `ck_messages_text_max_bytes` (Int `INV10_*`); Domain *(Phase 2)* |
+| INV-10 | Message text is **≤ 3 KB = 3,072 bytes of UTF-8** (bytes, not characters). | §2.5.2 | DB `ck_messages_text_max_bytes` (Int `INV10_*`); `MessageText.Validate` (Unit/Int `INV10_*`) |
 | INV-11 | Image attachments are **≤ 3 MB** (3,145,728 bytes). | §3.4 | DB `ck_attachments_size_by_kind` (Int); options validator (Unit) |
 | INV-12 | File attachments are **≤ 20 MB** (20,971,520 bytes). The request body is capped at 21 MB. | §3.4 | DB `ck_attachments_size_by_kind` (Int); options validator (Unit); Kestrel limit |
 
@@ -63,10 +63,10 @@ Limits are checked on the server and never trusted from the client. Configuratio
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-50 | The original file name is preserved as metadata only. It is never used as a storage path. | §2.6.3 | `attachments.original_file_name`; opaque `storage_key` (Unit key tests) |
-| INV-51 | A download is served only to **current** room members, or to the two participants of a DM. | §2.6.4 | `AttachmentAccessGuard` → `IConversationAccessQuery` |
+| INV-50 | The original file name is preserved as metadata only. It is never used as a storage path. | §2.6.3 | `attachments.original_file_name`; opaque `storage_key`; `AttachmentName.Sanitize` (Unit/Int `INV50_*`) |
+| INV-51 | A download is served only to **current** room members, or to the two participants of a DM. | §2.6.4 | `AttachmentAccessGuard` → `IConversationAccessQuery` (Int `INV51_*`) |
 | INV-52 | **Fail-closed:** any error or unknown in the access check means deny, and the response is 404 so existence isn't leaked. `ConversationAccess` defaults to `Denied`. | §2.6.4, §3.6 | `GetAccessOrDenyAsync` (Unit `INV52_*`, Int `INV52_*`) |
-| INV-53 | An uploaded file stays stored after its uploader loses access to the room. Only the access is lost. | §2.4.8, §2.6.5, §5 | No delete on membership change |
+| INV-53 | An uploaded file stays stored after its uploader loses access to the room. Only the access is lost. | §2.4.8, §2.6.5, §5 | No delete on membership change (Int `INV53_*`) |
 | INV-54 | **DB before disk:** when a conversation is deleted, its attachment rows are deleted and committed **before** the files. A crash can leave orphan files, never rows pointing at missing files. | §2.4.6, §3.6 | `ConversationDeletedHandler` (Int `INV70_INV54_*`) |
 
 ## Rooms (spec §2.4)
@@ -81,7 +81,7 @@ Limits are checked on the server and never trusted from the client. Configuratio
 | INV-65 | **Removal by an admin is a ban.** The user is removed, and a `room_bans` row records `banned_by` (required) and `banned_at`. | §2.4.8 | DB `banned_by NOT NULL`; `RoomsService.RemoveMemberAsync` writes member delete + ban in one transaction (Int `INV65_INV66_*`) |
 | INV-66 | A banned user cannot join or rejoin until removed from the ban list. A ban outranks any stale membership. | §2.4.3, §2.4.8 | `RoomAccessQuery` returns `None` when banned; `RoomPolicy.CanJoin` (Unit `INV66_*`, Int `INV66_*`) |
 | INV-67 | Private rooms never appear in the public catalog. They can be joined only by invitation. | §2.4.4, §2.4.9 | `RoomPolicy.CanJoin`, catalog filter (Unit `INV67_*`, Int `INV67_*`) |
-| INV-68 | Losing room access means losing its messages, files and images in the UI and API immediately. | §2.4.8, §5 | `ConversationAccessQuery` (live check on every read/join) (Int `INV68_*`) |
+| INV-68 | Losing room access means losing its messages, files and images in the UI and API immediately. | §2.4.8, §5 | `ConversationAccessQuery` (live check on every read/send/join); `RoomMemberRemovedHandler` drops live subscriptions (Int `INV68_*`) |
 | INV-70 | **Deleting a room** permanently deletes all its messages and all its files and images. | §2.4.6, §5 | `RoomDeleted` → Messaging → `ConversationDeleted` → Attachments (Int `INV70_*`; `RoomsService.DeleteAsync` is owner-only) |
 
 ## Messaging (spec §2.5)
@@ -89,9 +89,9 @@ Limits are checked on the server and never trusted from the client. Configuratio
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
 | INV-80 | Messages are persisted and shown in chronological order. The `bigint` identity is the ordering key. | §2.5.6 | DB identity + index |
-| INV-81 | Edited messages carry an "edited" indicator (`edited_at` is set). Only the author may edit. | §2.5.4 | Domain *(Phase 2)* |
-| INV-82 | A message may be deleted by its author, or by room admins in room chats only. DMs have no admins. | §2.5.5 | Domain *(Phase 2)* |
-| INV-83 | Messages to offline users are persisted and delivered the next time they open the app. | §2.5.6, §5 | Persistence before fan-out *(Phase 2)* |
+| INV-81 | Edited messages carry an "edited" indicator (`edited_at` is set). Only the author may edit. | §2.5.4 | `Message.Edit` (Unit/Int `INV81_*`) |
+| INV-82 | A message may be deleted by its author, or by room admins in room chats only. DMs have no admins. | §2.5.5 | `MessagePolicy.AuthorizeDelete` (Unit `INV82_*`, Int `INV82_*`) |
+| INV-83 | Messages to offline users are persisted and delivered the next time they open the app. | §2.5.6, §5 | `MessageService.SendAsync` saves, then pushes (Int `INV83_*`) |
 | INV-84 | A reply references a message in the same conversation. If that message is deleted, the reply keeps its text and loses the quote. | §2.5.3 | DB FK `reply_to_id ON DELETE SET NULL` |
 
 ## Deployment (spec §7)
@@ -106,15 +106,16 @@ Limits are checked on the server and never trusted from the client. Configuratio
 - **A-2.** Unfriending without a ban makes an existing DM read-only (`NotFriends` → `ReadOnly`), consistent with INV-42.
 - **A-3.** Deleted messages are hard-deleted (§2.5.5: "not required to be recoverable").
 - **A-4.** A password reset revokes every session of the user, so anyone holding a stolen session is signed out. A password *change* revokes all sessions except the current one.
-- **A-5.** A user may lift their own user-to-user ban. Unbanning does not restore the friendship.
-- **A-6.** Owner and admins may grant admin. Admins may revoke other admins (never themselves, never the owner); only the owner removes an admin from the room. An admin cannot remove another admin.
-- **A-7.** A friend request to someone who already sent you one returns 409 (`social.request_incoming`); it does not auto-accept.
-- **A-8.** Any room member may invite, private rooms only. Invitations don't count toward the 1,000 limit, and a room ban outranks an invitation.
-- **A-9.** Deleting a room publishes `RoomMemberRemoved` for each member, then `RoomDeleted`.
-- **A-10.** A banned user joining a public room gets 403 `rooms.banned`; for a private room the response is 404 so its existence does not leak.
-- **A-11.** A friend request that is blocked by a user-to-user ban returns 403 `social.contact_blocked` without saying which side banned (spec §2.3.5: "cannot contact in any way"). Room invitations do not consult user-to-user bans; Rooms would need a Shared contract for that, so it is deferred.
-- **A-12.** An unknown `RoomVisibility` value is treated as private everywhere (fail closed, INV-52), and the database rejects anything but 1 or 2.
-- **A-13.** Events are published after the commit (ADR-0006), so a failing handler can return 500 for a change that already committed (leave, remove, unfriend). `DeleteAsync` publishes `RoomDeleted` first so the content purge cannot be lost. The Phase 2 outbox closes the remaining gap.
+- **A-5.** Deleting a message keeps its attachments stored and downloadable by current members, because §5 says files persist unless the room is deleted (ADR-0013).
+- **A-6.** A user may lift their own user-to-user ban. Unbanning does not restore the friendship.
+- **A-7.** Owner and admins may grant admin. Admins may revoke other admins (never themselves, never the owner); only the owner removes an admin from the room. An admin cannot remove another admin.
+- **A-8.** A friend request to someone who already sent you one returns 409 (`social.request_incoming`); it does not auto-accept.
+- **A-9.** Any room member may invite, private rooms only. Invitations don't count toward the 1,000 limit, and a room ban outranks an invitation.
+- **A-10.** Deleting a room publishes `RoomMemberRemoved` for each member, then `RoomDeleted`.
+- **A-11.** A banned user joining a public room gets 403 `rooms.banned`; for a private room the response is 404 so its existence does not leak.
+- **A-12.** A friend request that is blocked by a user-to-user ban returns 403 `social.contact_blocked` without saying which side banned (spec §2.3.5: "cannot contact in any way"). Room invitations do not consult user-to-user bans; Rooms would need a Shared contract for that, so it is deferred.
+- **A-13.** An unknown `RoomVisibility` value is treated as private everywhere (fail closed, INV-52), and the database rejects anything but 1 or 2.
+- **A-14.** Events are published after the commit (ADR-0006), so a failing handler can return 500 for a change that already committed (leave, remove, unfriend). `DeleteAsync` publishes `RoomDeleted` first so the content purge cannot be lost. The Phase 2 outbox closes the remaining gap.
 
 ## Known gaps (Identity slice)
 

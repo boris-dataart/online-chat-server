@@ -242,7 +242,7 @@ internal sealed class SocialService(
         return Result.Ok();
     }
 
-    /// <summary>Assumption A-5: lifting a ban does not restore the friendship.</summary>
+    /// <summary>Assumption A-6: lifting a ban does not restore the friendship.</summary>
     public async Task<Result<Unit>> UnbanAsync(UserId banner, UserId banned, CancellationToken ct)
     {
         var removed = await db.UserBans.Where(b => b.BannerId == banner.Value && b.BannedId == banned.Value).ExecuteDeleteAsync(ct);

@@ -17,4 +17,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0010](0010-jabber-deferred.md) | Jabber/XMPP and federation deferred | Accepted |
 | [0011](0011-testing-strategy.md) | Testing strategy: ArchTests, Testcontainers, custom load harness | Accepted |
 | [0012](0012-close-hub-connections-on-session-revocation.md) | Close open hub connections when a session is revoked | Accepted |
-| [0013](0013-presence-observer-sources.md) | Presence observers come from module-owned sources (`IPresenceObserverSource`) | Accepted |
+| [0013](0013-attachment-linking-and-presence-observers.md) | Attachment linking via read contract + event; presence observer contract | Accepted |

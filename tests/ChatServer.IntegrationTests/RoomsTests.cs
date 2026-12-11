@@ -12,14 +12,14 @@ public sealed class RoomsTests(ChatServerFixture fx)
 {
     private readonly SocialRoomsHost _host = new(fx);
 
-    private static async Task<Guid> CreateRoomAsync(TestUser owner, string visibility = "public", string? name = null)
+    private static async Task<Guid> CreateRoomAsync(SeededUser owner, string visibility = "public", string? name = null)
     {
         var response = await PostAsync(owner.Client, "/api/rooms", new { name = name ?? UniqueName("room"), description = "d", visibility });
         AssertStatus(HttpStatusCode.Created, response);
         return (await JsonAsync(response)).GetProperty("id").GetGuid();
     }
 
-    private static async Task JoinAsync(TestUser user, Guid roomId)
+    private static async Task JoinAsync(SeededUser user, Guid roomId)
         => AssertStatus(HttpStatusCode.NoContent, await PostAsync(user.Client, $"/api/rooms/{roomId}/join"));
 
     [Fact]
@@ -268,7 +268,7 @@ public sealed class RoomsTests(ChatServerFixture fx)
         await fx.ExecuteAsync(
             "INSERT INTO rooms.room_members (room_id, user_id, role, joined_at) SELECT $1, gen_random_uuid(), 1, now() FROM generate_series(1, 997)", roomId);
 
-        var joiners = new List<TestUser>();
+        var joiners = new List<SeededUser>();
         for (var i = 0; i < 6; i++)
         {
             joiners.Add(await _host.NewUserAsync());

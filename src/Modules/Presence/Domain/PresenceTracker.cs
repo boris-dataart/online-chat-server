@@ -18,11 +18,34 @@ internal sealed class PresenceTracker(TimeProvider clock, IOptions<PresenceOptio
     private readonly ConcurrentDictionary<UserId, UserTabs> _users = new();
     private readonly TimeSpan _afkThreshold = TimeSpan.FromSeconds(options.Value.AfkThresholdSeconds);
 
-    public void TabConnected(UserId userId, string connectionId)
-        => _users.GetOrAdd(userId, _ => new UserTabs()).Touch(connectionId, clock.GetUtcNow());
+    public void TabConnected(UserId userId, string connectionId) => Touch(userId, connectionId);
 
+    /// <summary>Refreshes a tab that is still connected. An activity report that races a disconnect must not resurrect the tab (INV-32).</summary>
     public void TabActivity(UserId userId, string connectionId)
-        => _users.GetOrAdd(userId, _ => new UserTabs()).Touch(connectionId, clock.GetUtcNow());
+    {
+        if (_users.TryGetValue(userId, out var tabs))
+        {
+            tabs.Refresh(connectionId, clock.GetUtcNow());
+        }
+    }
+
+    /// <summary>
+    /// The sweeper may retire a user's record between our lookup and our write. A retired record refuses the
+    /// touch, so we drop it and retry on a fresh one: a tab can never end up attached to an unreachable record (INV-32).
+    /// </summary>
+    private void Touch(UserId userId, string connectionId)
+    {
+        while (true)
+        {
+            var tabs = _users.GetOrAdd(userId, _ => new UserTabs());
+            if (tabs.Touch(connectionId, clock.GetUtcNow()))
+            {
+                return;
+            }
+
+            _users.TryRemove(new KeyValuePair<UserId, UserTabs>(userId, tabs));
+        }
+    }
 
     public void TabDisconnected(UserId userId, string connectionId)
     {
@@ -50,7 +73,7 @@ internal sealed class PresenceTracker(TimeProvider clock, IOptions<PresenceOptio
                 changes.Add((userId, status));
             }
 
-            if (status == PresenceStatus.Offline && tabs.IsEmptyAndReported)
+            if (status == PresenceStatus.Offline && tabs.TryRetire())
             {
                 _users.TryRemove(new KeyValuePair<UserId, UserTabs>(userId, tabs));
             }
@@ -65,22 +88,44 @@ internal sealed class PresenceTracker(TimeProvider clock, IOptions<PresenceOptio
         private readonly Dictionary<string, DateTimeOffset> _lastActivity = new(StringComparer.Ordinal);
         private PresenceStatus _reported = PresenceStatus.Offline;
 
-        public bool IsEmptyAndReported
+        private bool _retired;
+
+        /// <summary>Retires the record if it holds no tabs and has reported Offline. After this, <see cref="Touch"/> refuses.</summary>
+        public bool TryRetire()
         {
-            get
+            lock (_gate)
             {
-                lock (_gate)
+                if (_lastActivity.Count == 0 && _reported == PresenceStatus.Offline)
                 {
-                    return _lastActivity.Count == 0 && _reported == PresenceStatus.Offline;
+                    _retired = true;
+                }
+
+                return _retired;
+            }
+        }
+
+        public void Refresh(string connectionId, DateTimeOffset now)
+        {
+            lock (_gate)
+            {
+                if (!_retired && _lastActivity.ContainsKey(connectionId))
+                {
+                    _lastActivity[connectionId] = now;
                 }
             }
         }
 
-        public void Touch(string connectionId, DateTimeOffset now)
+        public bool Touch(string connectionId, DateTimeOffset now)
         {
             lock (_gate)
             {
+                if (_retired)
+                {
+                    return false;
+                }
+
                 _lastActivity[connectionId] = now;
+                return true;
             }
         }
 

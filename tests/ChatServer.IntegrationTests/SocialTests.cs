@@ -10,7 +10,7 @@ public sealed class SocialTests(ChatServerFixture fx)
 {
     private readonly SocialRoomsHost _host = new(fx);
 
-    private async Task<(TestUser A, TestUser B)> FriendsAsync()
+    private async Task<(SeededUser A, SeededUser B)> FriendsAsync()
     {
         var a = await _host.NewUserAsync();
         var b = await _host.NewUserAsync();
