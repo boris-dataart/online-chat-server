@@ -32,6 +32,9 @@ const ChannelName = 'chat-unread';
  * A refresh that was already in flight when something happened to a chat must not undo it: each clear and each push is
  * remembered with the number of the latest request started. An answer to a request started before the clear ignores that
  * conversation (the badge must not come back); an answer to a request started before a push keeps the pushed count.
+ * The one exception is a chat whose local count a `ReadMarkerMoved` just invalidated: a request that starts while that is
+ * so (the marker's own, or any refresh that overtakes it) keeps its answer for the chat, plus only the pushes counted since
+ * the request started. A chat read after the request started still ignores the answer.
  */
 export function UnreadProvider({ children }: { children: ReactNode }) {
   const { messaging } = useApi();
@@ -45,10 +48,18 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   const pushedUpTo = useRef(new Map<string, number>());
   /** The highest marker a `ReadMarkerMoved` reported per conversation: a `MessageNotification` at or below it is already read. Markers only move forward. */
   const markerUpTo = useRef(new Map<string, number>());
+  /** How many pushes were counted per conversation since the provider started: a request remembers the value at its start, so it can tell how many came after. */
+  const pushesCounted = useRef(new Map<string, number>());
+  /** Chats whose local count a marker invalidated and no answer has replaced yet. */
+  const markerPending = useRef(new Set<string>());
+  /** The number of the newest request started when each chat was last cleared. */
+  const clearedAt = useRef(new Map<string, number>());
   const channel = useRef<BroadcastChannel | null>(null);
 
   const clearLocal = useCallback((conversationId: string) => {
     touched.current.set(conversationId, { seq: requestSeq.current, kind: 'clear' });
+    clearedAt.current.set(conversationId, requestSeq.current);
+    markerPending.current.delete(conversationId); // zero is right now, whatever the marker meant for the older count
     pushedUpTo.current.delete(conversationId);
     setItems((current) => {
       if (!current.has(conversationId)) return current;
@@ -71,8 +82,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     };
   }, [clearLocal]);
 
-  const refresh = useCallback(async () => {
+  /**
+   * The answer replaces the local count of every chat a marker invalidated when the request started (a push that arrived
+   * after the request started is added on top of it), instead of the local count winning over an older answer.
+   */
+  const requestUnread = useCallback(async () => {
     const seq = (requestSeq.current += 1);
+    const recount = new Map<string, number>();
+    for (const id of markerPending.current) recount.set(id, pushesCounted.current.get(id) ?? 0);
     try {
       const view = await messaging.unread();
       if (seq < appliedSeq.current) return; // a newer request already answered
@@ -84,12 +101,24 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         const change = touched.current.get(id);
         if (!(change?.kind === 'push' && change.seq >= seq)) pushedUpTo.current.delete(id);
       }
+      // Pushes counted after this request started are not in its answer, so they are added to it. A chat read after the
+      // request started has an answer from before the read: it is not trusted, and the local count (pushes only) stands.
+      const late = new Map<string, number>();
+      for (const [id, atStart] of recount) {
+        if ((clearedAt.current.get(id) ?? -1) < seq) late.set(id, (pushesCounted.current.get(id) ?? 0) - atStart);
+        if (markerPending.current.has(id)) markerPending.current.delete(id);
+      }
       setItems((current) => {
         const next = new Map<string, UnreadItem>();
         for (const item of view.conversations) {
           const change = touched.current.get(item.conversationId);
           if (change !== undefined && change.seq >= seq) {
             if (change.kind === 'clear') continue; // read after this request started
+            const extra = late.get(item.conversationId);
+            if (extra !== undefined) {
+              next.set(item.conversationId, { ...item, count: Math.min(Limits.MaxUnreadCount, item.count + extra) });
+              continue;
+            }
             const local = current.get(item.conversationId);
             if (local) {
               next.set(item.conversationId, local); // pushed after this request started: the answer predates it
@@ -101,7 +130,14 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
         // A push after this request started for a chat the answer does not list at all.
         for (const [id, change] of touched.current) {
           const local = current.get(id);
-          if (change.kind === 'push' && change.seq >= seq && local && !next.has(id)) next.set(id, local);
+          if (change.kind !== 'push' || change.seq < seq || !local || next.has(id)) continue;
+          const extra = late.get(id);
+          if (extra !== undefined) {
+            // The answer lists nothing: only the pushes remain.
+            if (extra > 0) next.set(id, { ...local, count: Math.min(Limits.MaxUnreadCount, extra) });
+          } else {
+            next.set(id, local);
+          }
         }
         return sameItems(current, next) ? current : next;
       });
@@ -109,6 +145,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       // Keep the last counts: a failed refresh is not "everything was read" (ADR-0017).
     }
   }, [messaging]);
+
+  const refresh = useCallback(() => requestUnread(), [requestUnread]);
 
   useAutoRefresh(refresh);
 
@@ -122,6 +160,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
     if (push.messageId <= (markerUpTo.current.get(push.conversationId) ?? 0)) return;
     if (open.current === push.conversationId && document.visibilityState === 'visible') return;
     touched.current.set(push.conversationId, { seq: requestSeq.current, kind: 'push' });
+    pushesCounted.current.set(push.conversationId, (pushesCounted.current.get(push.conversationId) ?? 0) + 1);
     pushedUpTo.current.set(push.conversationId, Math.max(push.messageId, pushedUpTo.current.get(push.conversationId) ?? 0));
     setItems((current) => {
       const existing = current.get(push.conversationId);
@@ -163,7 +202,8 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       clearLocal(moved.conversationId);
       return;
     }
-    void refresh();
+    markerPending.current.add(moved.conversationId);
+    void requestUnread();
   });
 
   // These three keep their identity for the life of the provider, so a hook that depends on them is not restarted by every badge change.
