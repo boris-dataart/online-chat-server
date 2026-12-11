@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using ChatServer.Modules.Identity;
 
 namespace ChatServer.UnitTests;
 
@@ -43,6 +44,28 @@ public sealed partial class ComposeDefaultsTests
         Assert.Contains("\n  postgres:", text, StringComparison.Ordinal);
         Assert.Contains(":5432\"", text, StringComparison.Ordinal);
         Assert.DoesNotContain("chatserver:", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void INV102_default_compose_sets_the_sign_in_brake_with_defaults_that_match_the_options_and_documents_them()
+    {
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+        var env = File.ReadAllText(Path.Combine(RepositoryRoot(), ".env.example"));
+        var defaults = new SignInBrakeOptions();
+        foreach (var (key, variable, value) in new[]
+        {
+            ("FreeFailures", "SIGN_IN_BRAKE_FREE_FAILURES", defaults.FreeFailures),
+            ("BaseDelaySeconds", "SIGN_IN_BRAKE_BASE_DELAY_SECONDS", defaults.BaseDelaySeconds),
+            ("MaxDelaySeconds", "SIGN_IN_BRAKE_MAX_DELAY_SECONDS", defaults.MaxDelaySeconds),
+            ("WindowSeconds", "SIGN_IN_BRAKE_WINDOW_SECONDS", defaults.WindowSeconds),
+        })
+        {
+            Assert.Contains($"SignInBrake__{key}: ${{{variable}:-{value}}}", compose, StringComparison.Ordinal);
+            Assert.Contains($"\n{variable}={value}\n", env, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("SignInBrake__Enabled", compose, StringComparison.Ordinal);
+        Assert.True(new SignInBrakeOptionsValidator().Validate(null, defaults).Succeeded);
     }
 
     [Fact]

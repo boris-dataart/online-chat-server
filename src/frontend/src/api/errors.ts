@@ -42,6 +42,9 @@ export class ApiError extends Error {
 
 export const NetworkErrorCode = 'network';
 
+/** The per-account sign-in back-off (INV-102): a 429 whose way out is a password reset, not just waiting. */
+export const SignInThrottledCode = 'identity.sign_in_throttled';
+
 function lowerFirst(name: string): string {
   return name.length === 0 ? name : name[0]!.toLowerCase() + name.slice(1);
 }
@@ -106,6 +109,10 @@ export function describeError(error: unknown): string {
     if (error.isNetwork) return error.detail ?? 'The server could not be reached.';
     if (error.isRateLimited) {
       const seconds = error.retryAfterSeconds;
+      if (error.code === SignInThrottledCode) {
+        const wait = seconds === undefined ? 'in a moment' : `in ${seconds} s`;
+        return `Too many failed sign-in attempts for this account, try again ${wait} or reset your password.`;
+      }
       return seconds === undefined ? 'Too many attempts, try again in a moment.' : `Too many attempts, try again in ${seconds} s.`;
     }
     if (error.status >= 500) return 'Something went wrong on the server. Please try again.';
