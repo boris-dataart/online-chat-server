@@ -2,13 +2,27 @@
   "permissions": {
     "allow": [
       "Bash(dotnet build*)",
-      "Bash(dotnet test tests/ChatServer.UnitTests*)",
-      "Bash(dotnet test tests/ChatServer.ArchTests*)",
-      "Bash(dotnet test tests/ChatServer.IntegrationTests*)",
+      "Bash(dotnet test --project tests/*)",
+      "Bash(dotnet run --project tests/ChatServer.LoadTests*)",
       "Bash(dotnet ef migrations*)",
-      "Bash(git status)",
+      "Bash(npm ci*)",
+      "Bash(npm run lint)",
+      "Bash(npm run typecheck)",
+      "Bash(npm test*)",
+      "Bash(npm run build)",
+      "Bash(npx vitest run*)",
+      "Bash(scripts/verify.sh*)",
+      "Bash(scripts/test-inv.sh*)",
+      "Bash(scripts/compose-smoke.sh*)",
+      "Bash(git status*)",
       "Bash(git diff*)",
-      "Bash(git log*)"
+      "Bash(git log*)",
+      "Bash(git show*)",
+      "Bash(git rev-list*)",
+      "Bash(git fetch*)",
+      "Bash(git branch*)",
+      "Bash(gh pr view*)",
+      "Bash(gh pr checks*)"
     ]
   },
   "hooks": {
@@ -17,7 +31,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "dotnet test tests/ChatServer.UnitTests --no-restore --verbosity quiet && dotnet test tests/ChatServer.ArchTests --no-restore --verbosity quiet"
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/stop-fast-tests.sh"
           }
         ]
       }

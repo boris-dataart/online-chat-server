@@ -1,0 +1,79 @@
+#!/usr/bin/env bash
+# INV-90: `docker compose up` from the repo root works with no .env. This is the single definition of the
+# `compose-smoke` CI job; run it locally when compose, a Dockerfile, nginx.conf, configuration defaults or a
+# module schema changed. A local .env is moved aside for the run and restored afterwards.
+# Probes: Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101), six schemas.
+set -uo pipefail
+cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+moved_env=0
+cleanup() {
+  local code=$?
+  if [ "$code" -ne 0 ]; then
+    echo "--- docker compose logs (tail) ---" >&2
+    docker compose logs --no-color --tail 60 >&2 || true
+  fi
+  docker compose down --volumes >/dev/null 2>&1 || true
+  if [ "$moved_env" -eq 1 ]; then mv .env.smoke-backup .env; fi
+  exit "$code"
+}
+trap cleanup EXIT
+
+fail() { echo "FAIL  $*" >&2; exit 1; }
+ok() { echo "ok    $*"; }
+
+docker info >/dev/null 2>&1 || fail "Docker is not running; INV-90 NOT verified"
+
+if [ -e .env ]; then
+  mv .env .env.smoke-backup
+  moved_env=1
+fi
+test ! -e .env || fail ".env is present"
+
+docker compose up --build --detach --wait --wait-timeout 180 >/dev/null 2>&1 || fail "docker compose up --wait did not become healthy"
+ok "stack up with no .env"
+
+curl --fail --silent --show-error http://localhost:8080/health/ready >/dev/null || fail "/health/ready on :8080"
+curl --fail --silent --show-error http://localhost:8080/api/rooms/_ping >/dev/null || fail "/api/rooms/_ping on :8080"
+ok "Host health and ping on :8080"
+
+schemas=$(docker compose exec -T postgres psql -U chat -d chat -tAc \
+  "select schema_name from information_schema.schemata where schema_name in ('identity','social','rooms','messaging','attachments','presence') order by 1")
+test "$(echo "$schemas" | wc -l | tr -d ' ')" -eq 6 || fail "expected the six module schemas, got: $(echo "$schemas" | tr '\n' ' ')"
+ok "six module schemas exist"
+
+# ADR-0016: the UI on :8081 serves the SPA, falls back to index.html for client routes, and proxies to the API.
+page=$(curl --fail --silent --show-error http://localhost:8081/) || fail "GET / on :8081"
+grep -q '<div id="root">' <<<"$page" || fail "/ is not the SPA page"
+deep=$(curl --fail --silent --show-error "http://localhost:8081/reset-password?token=probe") || fail "GET /reset-password on :8081"
+grep -q '<div id="root">' <<<"$deep" || fail "/reset-password is not the SPA page"
+# A body check, because a broken proxy block would fall through to the SPA page (200, HTML).
+api=$(curl --fail --silent --show-error http://localhost:8081/api/rooms/_ping) || fail "GET /api/rooms/_ping on :8081"
+grep -q '"module"' <<<"$api" || fail "/api on :8081 is not proxied to Host"
+# The hub is proxied too: an anonymous negotiate reaches Host and is refused there.
+hub=$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "http://localhost:8081/hubs/chat/negotiate?negotiateVersion=1")
+test "$hub" = "401" || fail "anonymous negotiate answered $hub, expected 401"
+ok "web client on :8081 (SPA, deep link, API proxy, hub 401)"
+
+# The WebSocket upgrade must survive the proxy too. An anonymous upgrade is refused with 401 whether or not the
+# Upgrade/Connection map in nginx.conf works, so sign in and expect 101 Switching Protocols.
+jar=$(mktemp)
+user="smoke$RANDOM"
+curl --fail --silent --show-error -c "$jar" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$user@example.com\",\"username\":\"$user\",\"password\":\"Passw0rd!Passw0rd\"}" \
+  http://localhost:8081/api/identity/register --output /dev/null || fail "register"
+curl --fail --silent --show-error -b "$jar" -c "$jar" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$user@example.com\",\"password\":\"Passw0rd!Passw0rd\"}" \
+  http://localhost:8081/api/identity/sign-in --output /dev/null || fail "sign-in"
+token=$(curl --fail --silent --show-error -b "$jar" -X POST "http://localhost:8081/hubs/chat/negotiate?negotiateVersion=1" \
+  | sed -n 's/.*"connectionToken":"\([^"]*\)".*/\1/p')
+test -n "$token" || fail "signed-in negotiate returned no connectionToken"
+# curl never completes a WebSocket session, so it ends on --max-time; the status line is already written.
+ws=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 -b "$jar" \
+  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://localhost:8081/hubs/chat?id=$token" || true)
+rm -f "$jar"
+test "$ws" = "101" || fail "WebSocket upgrade answered $ws, expected 101"
+ok "WebSocket upgrade through the proxy (101)"
+
+echo "compose smoke passed"
