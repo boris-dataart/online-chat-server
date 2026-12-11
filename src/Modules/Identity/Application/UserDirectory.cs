@@ -22,4 +22,20 @@ internal sealed class UserDirectory(IdentityDbContext db) : IUserDirectory
             .Select(u => new UserSummary(new UserId(u.Id), u.Username))
             .SingleOrDefaultAsync(cancellationToken);
     }
+
+    public async Task<IReadOnlyDictionary<UserId, UserSummary>> FindManyAsync(
+        IReadOnlyCollection<UserId> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
+        {
+            return new Dictionary<UserId, UserSummary>();
+        }
+
+        var raw = ids.Select(i => i.Value).ToArray();
+        var rows = await db.Users.AsNoTracking()
+            .Where(u => raw.Contains(u.Id))
+            .Select(u => new UserSummary(new UserId(u.Id), u.Username))
+            .ToListAsync(cancellationToken);
+        return rows.ToDictionary(r => r.Id);
+    }
 }

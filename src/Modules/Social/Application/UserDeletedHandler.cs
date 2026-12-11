@@ -16,6 +16,8 @@ internal sealed class UserDeletedHandler(SocialDbContext db, IIntegrationEventPu
     {
         var user = integrationEvent.UserId.Value;
 
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+
         var formerFriends = await db.Friendships
             .Where(f => f.UserLowId == user || f.UserHighId == user)
             .Select(f => f.UserLowId == user ? f.UserHighId : f.UserLowId)
@@ -25,9 +27,25 @@ internal sealed class UserDeletedHandler(SocialDbContext db, IIntegrationEventPu
         await db.FriendRequests.Where(r => r.FromUserId == user || r.ToUserId == user).ExecuteDeleteAsync(cancellationToken);
         await db.UserBans.Where(b => b.BannerId == user || b.BannedId == user).ExecuteDeleteAsync(cancellationToken);
 
+        await tx.CommitAsync(cancellationToken);
+
+        // Every notification is attempted; failures are rethrown together (the rows are already gone).
+        List<Exception>? failures = null;
         foreach (var friend in formerFriends)
         {
-            await events.PublishAsync(new FriendshipEnded(integrationEvent.UserId, new UserId(friend)), cancellationToken);
+            try
+            {
+                await events.PublishAsync(new FriendshipEnded(integrationEvent.UserId, new UserId(friend)), cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                (failures ??= []).Add(ex);
+            }
+        }
+
+        if (failures is not null)
+        {
+            throw new AggregateException("One or more notifications failed while handling UserDeleted for Social.", failures);
         }
     }
 }

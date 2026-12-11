@@ -1,0 +1,500 @@
+using ChatServer.Modules.Rooms.Domain;
+using ChatServer.Modules.Rooms.Infrastructure.Persistence;
+using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Errors;
+using ChatServer.Shared.Events;
+using ChatServer.Shared.Primitives;
+using ChatServer.Shared.Results;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace ChatServer.Modules.Rooms.Application;
+
+internal sealed record RoomView(
+    Guid Id, string Name, string Description, string Visibility, Guid OwnerId, int MemberCount, string MyRole, DateTimeOffset CreatedAt);
+
+internal sealed record CatalogItem(Guid Id, string Name, string Description, int MemberCount);
+
+internal sealed record CatalogPage(IReadOnlyList<CatalogItem> Items, string? NextCursor);
+
+internal sealed record MemberView(Guid UserId, string Username, string Role, DateTimeOffset JoinedAt);
+
+internal sealed record RoomBanView(Guid UserId, string Username, Guid BannedById, string BannedByUsername, DateTimeOffset BannedAt);
+
+internal sealed record InvitationView(Guid Id, Guid RoomId, string RoomName, Guid InviterId, string InviterUsername, DateTimeOffset CreatedAt);
+
+/// <summary>
+/// Room lifecycle, membership, moderation and invitations (spec §2.4). Every membership change runs in one transaction
+/// holding a row lock on the room, which serialises the 1,000-participant check (INV-02) and ban-vs-join races (INV-66).
+/// Integration events are published after the commit (ADR-0006).
+/// </summary>
+internal sealed class RoomsService(
+    RoomsDbContext db,
+    IUserDirectory users,
+    IIntegrationEventPublisher events,
+    TimeProvider clock)
+{
+    private const string DeletedUserName = "Deleted user";
+    private const int DefaultPageSize = 50;
+    private const int MaxPageSize = 100;
+
+    private static Error RoomNotFound => new NotFoundError("rooms.not_found", "Room not found.");
+
+    // ---- lifecycle ------------------------------------------------------------------------
+
+    public async Task<Result<RoomView>> CreateAsync(UserId owner, string? name, string? description, RoomVisibility visibility, CancellationToken ct)
+    {
+        var validName = RoomName.Create(name);
+        if (validName is Fail nameFail)
+        {
+            return Result.Fail<RoomView>(nameFail.Error);
+        }
+
+        var roomName = validName.Match(n => n, _ => throw new InvalidOperationException("unreachable"));
+        var text = description?.Trim() ?? string.Empty;
+        if (text.Length > Limits.MaxRoomDescriptionLength)
+        {
+            return Result.Fail<RoomView>(new ValidationError(
+                "rooms.description_too_long", $"Description must be at most {Limits.MaxRoomDescriptionLength} characters."));
+        }
+
+        if (!Enum.IsDefined(visibility))
+        {
+            return Result.Fail<RoomView>(new ValidationError("rooms.visibility_invalid", "Visibility must be public or private."));
+        }
+
+        // The owner must still exist: this narrows the owner-less room race with account deletion (known gap, INV-25).
+        if (await users.FindByIdAsync(owner, ct) is null)
+        {
+            return Result.Fail<RoomView>(new UnauthorizedError("rooms.owner_not_found", "The account no longer exists."));
+        }
+
+        var now = clock.GetUtcNow();
+        var room = new Room
+        {
+            Id = Guid.CreateVersion7(),
+            Name = roomName.Display,
+            NormalizedName = roomName.Normalized,
+            Description = text,
+            Visibility = visibility,
+            OwnerId = owner.Value,
+            CreatedAt = now,
+        };
+
+        // INV-60 is enforced by the unique index; the pre-check only gives a friendlier fast path.
+        if (await db.Rooms.AnyAsync(r => r.NormalizedName == room.NormalizedName, ct))
+        {
+            return Result.Fail<RoomView>(NameTaken);
+        }
+
+        db.Rooms.Add(room);
+        db.Members.Add(new RoomMember { RoomId = room.Id, UserId = owner.Value, Role = RoomRole.Owner, JoinedAt = now });
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            db.ChangeTracker.Clear();
+            return Result.Fail<RoomView>(NameTaken);
+        }
+
+        return Result.Ok(ToView(room, 1, RoomRole.Owner));
+    }
+
+    public async Task<CatalogPage> CatalogAsync(string? search, string? after, int? limit, CancellationToken ct)
+    {
+        var size = Math.Clamp(limit ?? DefaultPageSize, 1, MaxPageSize);
+
+        // INV-67: private rooms never appear here.
+        var query = db.Rooms.AsNoTracking().Where(r => r.Visibility == RoomVisibility.Public);
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var pattern = "%" + search.Trim().Replace("\\", "\\\\", StringComparison.Ordinal)
+                .Replace("%", "\\%", StringComparison.Ordinal).Replace("_", "\\_", StringComparison.Ordinal) + "%";
+            query = query.Where(r => EF.Functions.ILike(r.Name, pattern) || EF.Functions.ILike(r.Description, pattern));
+        }
+
+        if (!string.IsNullOrEmpty(after))
+        {
+            query = query.Where(r => r.NormalizedName.CompareTo(after) > 0);
+        }
+
+        var rows = await query
+            .OrderBy(r => r.NormalizedName)
+            .Take(size + 1)
+            .Select(r => new { r.Id, r.Name, r.NormalizedName, r.Description, Members = db.Members.Count(m => m.RoomId == r.Id) })
+            .ToListAsync(ct);
+
+        var page = rows.Take(size).Select(r => new CatalogItem(r.Id, r.Name, r.Description, r.Members)).ToList();
+        return new CatalogPage(page, rows.Count > size ? rows[size - 1].NormalizedName : null);
+    }
+
+    public async Task<IReadOnlyList<RoomView>> MineAsync(UserId me, CancellationToken ct)
+    {
+        var rows = await db.Members.AsNoTracking()
+            .Where(m => m.UserId == me.Value && !db.Bans.Any(b => b.RoomId == m.RoomId && b.UserId == m.UserId)) // ban outranks a stale row (INV-66)
+            .Join(db.Rooms, m => m.RoomId, r => r.Id, (m, r) => new { Room = r, m.Role, Count = db.Members.Count(x => x.RoomId == r.Id) })
+            .OrderBy(x => x.Room.NormalizedName)
+            .ToListAsync(ct);
+        return rows.Select(x => ToView(x.Room, x.Count, x.Role)).ToList();
+    }
+
+    /// <summary>A private room is invisible (404) to non-members; a public one is visible to everyone signed in.</summary>
+    public async Task<Result<RoomView>> GetAsync(UserId me, Guid roomId, CancellationToken ct)
+    {
+        var room = await db.Rooms.AsNoTracking().SingleOrDefaultAsync(r => r.Id == roomId, ct);
+        if (room is null)
+        {
+            return Result.Fail<RoomView>(RoomNotFound);
+        }
+
+        var role = await RoleOfAsync(roomId, me.Value, ct);
+        if (room.Visibility != RoomVisibility.Public && role == RoomRole.None)
+        {
+            return Result.Fail<RoomView>(RoomNotFound);
+        }
+
+        var count = await db.Members.CountAsync(m => m.RoomId == roomId, ct);
+        return Result.Ok(ToView(room, count, role));
+    }
+
+    /// <summary>INV-70: owner-only. Messages and files are removed downstream by <see cref="RoomDeleted"/>.</summary>
+    public async Task<Result<Unit>> DeleteAsync(UserId actor, Guid roomId, CancellationToken ct)
+    {
+        List<Guid> memberIds;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            var room = await LockRoomAsync(roomId, ct);
+            if (room is null)
+            {
+                return Result.Fail<Unit>(RoomNotFound);
+            }
+
+            var role = await RoleOfAsync(roomId, actor.Value, ct);
+            if (role == RoomRole.None && room.Visibility != RoomVisibility.Public)
+            {
+                return Result.Fail<Unit>(RoomNotFound);
+            }
+
+            if (RoomPolicy.CanDelete(role) is Fail denied)
+            {
+                return Result.Fail<Unit>(denied.Error);
+            }
+
+            memberIds = await db.Members.Where(m => m.RoomId == roomId).Select(m => m.UserId).ToListAsync(ct);
+            await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct); // memberships, bans, invitations cascade
+            await tx.CommitAsync(ct);
+        }
+
+        // The room row is already gone, so a lost RoomDeleted could never be retried: publish it first so the
+        // content purge (INV-70) cannot be skipped by a failing per-member handler (assumption A-10).
+        await events.PublishAsync(new RoomDeleted(new RoomId(roomId)), ct);
+        foreach (var id in memberIds)
+        {
+            await events.PublishAsync(new RoomMemberRemoved(new RoomId(roomId), new UserId(id), actor, Banned: false), ct);
+        }
+        return Result.Ok();
+    }
+
+    // ---- membership -----------------------------------------------------------------------
+
+    public async Task<Result<Unit>> JoinAsync(UserId me, Guid roomId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var room = await LockRoomAsync(roomId, ct);
+        if (room is null)
+        {
+            return Result.Fail<Unit>(RoomNotFound);
+        }
+
+        // Re-check under the lock so a join racing an account deletion is less likely to leave a ghost member.
+        if (await users.FindByIdAsync(me, ct) is null)
+        {
+            return Result.Fail<Unit>(new UnauthorizedError("rooms.account_not_found", "The account no longer exists."));
+        }
+
+        var banned = await db.Bans.AnyAsync(b => b.RoomId == roomId && b.UserId == me.Value, ct);
+        if (!banned && await db.Members.AnyAsync(m => m.RoomId == roomId && m.UserId == me.Value, ct))
+        {
+            return Result.Ok(); // already a member: joining is idempotent (a ban outranks a stale row, INV-66)
+        }
+
+        var invited = await db.Invitations.AnyAsync(i => i.RoomId == roomId && i.InviteeId == me.Value, ct);
+        var count = await db.Members.CountAsync(m => m.RoomId == roomId, ct);
+
+        if (RoomPolicy.CanJoin(room.Visibility, banned, invited, count) is Fail denied)
+        {
+            return Result.Fail<Unit>(denied.Error);
+        }
+
+        db.Members.Add(new RoomMember { RoomId = roomId, UserId = me.Value, Role = RoomRole.Member, JoinedAt = clock.GetUtcNow() });
+        await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == me.Value).ExecuteDeleteAsync(ct);
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Result.Ok();
+    }
+
+    public async Task<Result<Unit>> LeaveAsync(UserId me, Guid roomId, CancellationToken ct)
+    {
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            if (await LockRoomAsync(roomId, ct) is null)
+            {
+                return Result.Fail<Unit>(RoomNotFound);
+            }
+
+            var role = await RoleOfAsync(roomId, me.Value, ct);
+            if (RoomPolicy.CanLeave(role) is Fail denied)
+            {
+                return Result.Fail<Unit>(denied.Error);
+            }
+
+            await db.Members.Where(m => m.RoomId == roomId && m.UserId == me.Value).ExecuteDeleteAsync(ct);
+            await tx.CommitAsync(ct);
+        }
+
+        await events.PublishAsync(new RoomMemberRemoved(new RoomId(roomId), me, RemovedBy: null, Banned: false), ct);
+        return Result.Ok();
+    }
+
+    public async Task<Result<IReadOnlyList<MemberView>>> MembersAsync(UserId me, Guid roomId, CancellationToken ct)
+    {
+        if (await RoleOfAsync(roomId, me.Value, ct) == RoomRole.None)
+        {
+            return Result.Fail<IReadOnlyList<MemberView>>(RoomNotFound);
+        }
+
+        var rows = await db.Members.AsNoTracking().Where(m => m.RoomId == roomId).ToListAsync(ct);
+        var names = await users.FindManyAsync(rows.Select(m => new UserId(m.UserId)).ToArray(), ct);
+        IReadOnlyList<MemberView> view = rows
+            .Select(m => new MemberView(m.UserId, NameOf(names, m.UserId), m.Role.ToString(), m.JoinedAt))
+            .OrderByDescending(m => m.Role == nameof(RoomRole.Owner)).ThenByDescending(m => m.Role == nameof(RoomRole.Admin))
+            .ThenBy(m => m.Username, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+        return Result.Ok(view);
+    }
+
+    /// <summary>INV-65: removal by an admin IS a ban, recorded with <c>banned_by</c> and <c>banned_at</c>.</summary>
+    public async Task<Result<Unit>> RemoveMemberAsync(UserId actor, Guid roomId, UserId target, CancellationToken ct)
+    {
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            if (await LockRoomAsync(roomId, ct) is null)
+            {
+                return Result.Fail<Unit>(RoomNotFound);
+            }
+
+            var actorRole = await RoleOfAsync(roomId, actor.Value, ct);
+            if (actorRole == RoomRole.None)
+            {
+                return Result.Fail<Unit>(RoomNotFound);
+            }
+
+            var targetRole = await RoleOfAsync(roomId, target.Value, ct);
+            if (RoomPolicy.CanRemove(actorRole, targetRole) is Fail denied)
+            {
+                return Result.Fail<Unit>(denied.Error);
+            }
+
+            await db.Members.Where(m => m.RoomId == roomId && m.UserId == target.Value).ExecuteDeleteAsync(ct);
+            await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == target.Value).ExecuteDeleteAsync(ct);
+            // The target has a role, so by RoleOfAsync they are not banned yet.
+            db.Bans.Add(new RoomBan { RoomId = roomId, UserId = target.Value, BannedBy = actor.Value, BannedAt = clock.GetUtcNow() });
+            await db.SaveChangesAsync(ct);
+
+            await tx.CommitAsync(ct);
+        }
+
+        await events.PublishAsync(new RoomMemberRemoved(new RoomId(roomId), target, actor, Banned: true), ct);
+        return Result.Ok();
+    }
+
+    // ---- bans -----------------------------------------------------------------------------
+
+    public async Task<Result<IReadOnlyList<RoomBanView>>> BansAsync(UserId actor, Guid roomId, CancellationToken ct)
+    {
+        var role = await RoleOfAsync(roomId, actor.Value, ct);
+        if (role == RoomRole.None)
+        {
+            return Result.Fail<IReadOnlyList<RoomBanView>>(RoomNotFound);
+        }
+
+        if (RoomPolicy.CanModerate(role) is Fail denied)
+        {
+            return Result.Fail<IReadOnlyList<RoomBanView>>(denied.Error);
+        }
+
+        var rows = await db.Bans.AsNoTracking().Where(b => b.RoomId == roomId).OrderByDescending(b => b.BannedAt).ToListAsync(ct);
+        var names = await users.FindManyAsync(
+            rows.SelectMany(b => new[] { new UserId(b.UserId), new UserId(b.BannedBy) }).Distinct().ToArray(), ct);
+        IReadOnlyList<RoomBanView> view = rows
+            .Select(b => new RoomBanView(b.UserId, NameOf(names, b.UserId), b.BannedBy, NameOf(names, b.BannedBy), b.BannedAt))
+            .ToList();
+        return Result.Ok(view);
+    }
+
+    public async Task<Result<Unit>> UnbanAsync(UserId actor, Guid roomId, UserId target, CancellationToken ct)
+    {
+        var role = await RoleOfAsync(roomId, actor.Value, ct);
+        if (role == RoomRole.None)
+        {
+            return Result.Fail<Unit>(RoomNotFound);
+        }
+
+        if (RoomPolicy.CanModerate(role) is Fail denied)
+        {
+            return Result.Fail<Unit>(denied.Error);
+        }
+
+        var removed = await db.Bans.Where(b => b.RoomId == roomId && b.UserId == target.Value).ExecuteDeleteAsync(ct);
+        return removed == 0
+            ? Result.Fail<Unit>(new NotFoundError("rooms.ban_not_found", "The user is not banned from this room."))
+            : Result.Ok();
+    }
+
+    // ---- admins ---------------------------------------------------------------------------
+
+    public Task<Result<Unit>> GrantAdminAsync(UserId actor, Guid roomId, UserId target, CancellationToken ct)
+        => ChangeAdminAsync(actor, roomId, target, RoomRole.Admin, RoomPolicy.CanGrantAdmin, ct);
+
+    public async Task<Result<Unit>> RevokeAdminAsync(UserId actor, Guid roomId, UserId target, CancellationToken ct)
+    {
+        if (actor == target)
+        {
+            return Result.Fail<Unit>(new ForbiddenError("rooms.cannot_revoke_self", "Admins can only revoke other admins."));
+        }
+
+        return await ChangeAdminAsync(actor, roomId, target, RoomRole.Member, RoomPolicy.CanRevokeAdmin, ct);
+    }
+
+    private async Task<Result<Unit>> ChangeAdminAsync(
+        UserId actor, Guid roomId, UserId target, RoomRole newRole, Func<RoomRole, RoomRole, Result<Unit>> rule, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        if (await LockRoomAsync(roomId, ct) is null)
+        {
+            return Result.Fail<Unit>(RoomNotFound);
+        }
+
+        var actorRole = await RoleOfAsync(roomId, actor.Value, ct);
+        if (actorRole == RoomRole.None)
+        {
+            return Result.Fail<Unit>(RoomNotFound);
+        }
+
+        if (rule(actorRole, await RoleOfAsync(roomId, target.Value, ct)) is Fail denied)
+        {
+            return Result.Fail<Unit>(denied.Error);
+        }
+
+        // The rule never allows touching the owner row, so INV-61/INV-62 hold.
+        await db.Members.Where(m => m.RoomId == roomId && m.UserId == target.Value && m.Role != RoomRole.Owner)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.Role, newRole), ct);
+        await tx.CommitAsync(ct);
+        return Result.Ok();
+    }
+
+    // ---- invitations ----------------------------------------------------------------------
+
+    public async Task<Result<Unit>> InviteAsync(UserId actor, Guid roomId, string? username, Guid? userId, CancellationToken ct)
+    {
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var room = await LockRoomAsync(roomId, ct);
+        var actorRole = room is null ? RoomRole.None : await RoleOfAsync(roomId, actor.Value, ct);
+        if (room is null || actorRole == RoomRole.None)
+        {
+            return Result.Fail<Unit>(RoomNotFound); // membership first: no username probing by outsiders
+        }
+
+        if (room.Visibility != RoomVisibility.Private)
+        {
+            return Result.Fail<Unit>(new ConflictError("rooms.not_private", "Only private rooms use invitations."));
+        }
+
+        var target = username is not null
+            ? await users.FindByUsernameAsync(username, ct)
+            : userId is { } id ? await users.FindByIdAsync(new UserId(id), ct) : null;
+        if (target is null)
+        {
+            return Result.Fail<Unit>(new NotFoundError("rooms.user_not_found", "User not found."));
+        }
+
+        if (await db.Bans.AnyAsync(b => b.RoomId == roomId && b.UserId == target.Id.Value, ct))
+        {
+            // Only admins may learn who is banned (INV-64); plain members get an opaque answer.
+            return Result.Fail<Unit>(RoomPolicy.CanModerate(actorRole) is Ok<Unit>
+                ? new ConflictError("rooms.user_banned", "The user is banned from this room.")
+                : new ConflictError("rooms.cannot_invite", "This user cannot be invited."));
+        }
+
+        if (await db.Members.AnyAsync(m => m.RoomId == roomId && m.UserId == target.Id.Value, ct))
+        {
+            return Result.Fail<Unit>(new ConflictError("rooms.already_member", "The user is already a member."));
+        }
+
+        if (await db.Invitations.AnyAsync(i => i.RoomId == roomId && i.InviteeId == target.Id.Value, ct))
+        {
+            return Result.Fail<Unit>(new ConflictError("rooms.already_invited", "The user is already invited."));
+        }
+
+        db.Invitations.Add(new RoomInvitation
+        {
+            Id = Guid.CreateVersion7(),
+            RoomId = roomId,
+            InviteeId = target.Id.Value,
+            InviterId = actor.Value,
+            CreatedAt = clock.GetUtcNow(),
+        });
+        await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
+        return Result.Ok();
+    }
+
+    public async Task<IReadOnlyList<InvitationView>> MyInvitationsAsync(UserId me, CancellationToken ct)
+    {
+        var rows = await db.Invitations.AsNoTracking()
+            .Where(i => i.InviteeId == me.Value)
+            .Join(db.Rooms, i => i.RoomId, r => r.Id, (i, r) => new { i.Id, i.RoomId, r.Name, i.InviterId, i.CreatedAt })
+            .OrderByDescending(x => x.CreatedAt)
+            .ToListAsync(ct);
+        var names = await users.FindManyAsync(rows.Select(r => new UserId(r.InviterId)).Distinct().ToArray(), ct);
+        return rows.Select(r => new InvitationView(r.Id, r.RoomId, r.Name, r.InviterId, NameOf(names, r.InviterId), r.CreatedAt)).ToList();
+    }
+
+    /// <summary>The invitee declines, or the inviter withdraws.</summary>
+    public async Task<Result<Unit>> DeleteInvitationAsync(UserId me, Guid invitationId, CancellationToken ct)
+    {
+        var removed = await db.Invitations
+            .Where(i => i.Id == invitationId && (i.InviteeId == me.Value || i.InviterId == me.Value))
+            .ExecuteDeleteAsync(ct);
+        return removed == 0
+            ? Result.Fail<Unit>(new NotFoundError("rooms.invitation_not_found", "Invitation not found."))
+            : Result.Ok();
+    }
+
+    // ---- helpers --------------------------------------------------------------------------
+
+    private static Error NameTaken => new ConflictError("rooms.name_taken", "A room with this name already exists.");
+
+    private static string NameOf(IReadOnlyDictionary<UserId, UserSummary> names, Guid id)
+        => names.TryGetValue(new UserId(id), out var u) ? u.Username : DeletedUserName;
+
+    private static RoomView ToView(Room r, int count, RoomRole role)
+        => new(r.Id, r.Name, r.Description, r.Visibility.ToString(), r.OwnerId, count, role.ToString(), r.CreatedAt);
+
+    /// <summary>Current role; a ban outranks a stale membership row (INV-66).</summary>
+    private async Task<RoomRole> RoleOfAsync(Guid roomId, Guid userId, CancellationToken ct)
+    {
+        if (await db.Bans.AnyAsync(b => b.RoomId == roomId && b.UserId == userId, ct))
+        {
+            return RoomRole.None;
+        }
+
+        return await db.Members.AsNoTracking().Where(m => m.RoomId == roomId && m.UserId == userId)
+            .Select(m => m.Role).SingleOrDefaultAsync(ct);
+    }
+
+    private async Task<Room?> LockRoomAsync(Guid roomId, CancellationToken ct)
+        => (await db.Rooms.FromSql($"SELECT * FROM rooms.rooms WHERE id = {roomId} FOR UPDATE").AsNoTracking().ToListAsync(ct)).SingleOrDefault();
+}
