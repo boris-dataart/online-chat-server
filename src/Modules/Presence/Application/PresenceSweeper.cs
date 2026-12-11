@@ -25,18 +25,7 @@ internal sealed partial class PresenceSweeper(
         {
             try
             {
-                var changes = tracker.CollectChanges();
-                if (changes.Count == 0)
-                {
-                    continue;
-                }
-
-                await using var scope = scopes.CreateAsyncScope();
-                var events = scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>();
-                foreach (var (userId, status) in changes)
-                {
-                    await events.PublishAsync(new PresenceChanged(userId, status), stoppingToken);
-                }
+                await SweepOnceAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -50,6 +39,46 @@ internal sealed partial class PresenceSweeper(
             }
         }
     }
+
+    /// <summary>
+    /// Publishes every collected change. The changes are already consumed from the tracker, so each one is isolated: a failing
+    /// publish is logged and never drops the others. Fan-out runs with bounded parallelism (own scope per change, because
+    /// the observer queries use a scoped DbContext) so a reconnect wave stays inside the INV-04 budget.
+    /// </summary>
+    internal async Task SweepOnceAsync(CancellationToken ct)
+    {
+        var changes = tracker.CollectChanges();
+        if (changes.Count == 0)
+        {
+            return;
+        }
+
+        await Parallel.ForEachAsync(changes, new ParallelOptions { MaxDegreeOfParallelism = MaxFanOutParallelism, CancellationToken = ct }, async (change, token) =>
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var events = scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>();
+                await events.PublishAsync(new PresenceChanged(change.UserId, change.Status), token);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested)
+            {
+                throw;
+            }
+#pragma warning disable CA1031 // One failed publish must not drop the rest of the batch.
+            catch (Exception ex)
+#pragma warning restore CA1031
+            {
+                LogPublishFailed(logger, ex, change.UserId.Value);
+            }
+        });
+    }
+
+    /// <summary>Concurrent change fan-outs per tick (each holds a few DB connections while it runs, one per observer source query).</summary>
+    internal const int MaxFanOutParallelism = 8;
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Presence change of user {UserId} could not be published")]
+    private static partial void LogPublishFailed(ILogger logger, Exception ex, Guid userId);
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Presence sweep failed")]
     private static partial void LogSweepFailed(ILogger logger, Exception ex);

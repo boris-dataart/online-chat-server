@@ -9,7 +9,7 @@
 | `ChatServer.UnitTests` | `Result`/`Error` unions, the HTTP mapping contract, presence rules, fail-closed access, storage key safety, limit validation | nothing |
 | `ChatServer.ArchTests` | Module dependency rules (NetArchTest + reflection); schema boundaries checked on the EF model without a DB | nothing |
 | `ChatServer.IntegrationTests` | Real PostgreSQL via **Testcontainers** plus `WebApplicationFactory<Program>`: startup migrations, schema isolation, DB constraints backing invariants, endpoint discovery, health, hub plus session auth, room-deletion flow | Docker |
-| `ChatServer.LoadTests` | Console harness: `ConnectStorm`, `RoomFanout`, `PresenceFlip` and `HistoryScroll` against p95 budgets from the spec | running stack |
+| `ChatServer.LoadTests` | Console harness: `ConnectStorm`, `RoomFanout`, `PresenceFlip`, `PresenceWave` and `HistoryScroll` against p95 budgets from the spec | running stack |
 
 - Tests that guard an invariant include its id in the name (`INV24_...`).
 - Runner: xUnit v3 on **Microsoft.Testing.Platform**, enabled in `global.json`. Use `dotnet test --project <path>` or `dotnet test` at the root.

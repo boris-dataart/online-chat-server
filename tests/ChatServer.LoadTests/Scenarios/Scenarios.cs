@@ -13,7 +13,7 @@ namespace ChatServer.LoadTests.Scenarios;
 internal static class ScenarioCatalog
 {
     public static IReadOnlyList<IScenario> All { get; } =
-        [new ConnectStormScenario(), new RoomFanoutScenario(), new PresenceFlipScenario(), new HistoryScrollScenario()];
+        [new ConnectStormScenario(), new RoomFanoutScenario(), new PresenceFlipScenario(), new PresenceWaveScenario(), new HistoryScrollScenario()];
 }
 
 internal static class ScenarioSupport
@@ -428,6 +428,136 @@ internal sealed class PresenceFlipScenario : IScenario
 
             await RunPhaseAsync("afk→online", "online", _ => Stopwatch.GetTimestamp(),
                 async (i, token) => await flipperHubs[i]!.InvokeAsync("ReportActivity", token), settle);
+        }
+        finally
+        {
+            await ScenarioSupport.DisposeAllAsync(watcherHubs.Concat(flipperHubs.OfType<HubConnection>()));
+        }
+
+        var kinds = string.Join("; ", byKind.OrderBy(k => k.Key, StringComparer.Ordinal).Select(k => $"{k.Key} {k.Value.Summary()}"));
+        return Verdicts.Latency(Name, all, o.PresenceP95, errors.Count, $"{kinds}.{ScenarioSupport.Sample(errors)}");
+    }
+
+    private sealed record Step(string Kind, string Status, long StartedAt, int Expected)
+    {
+        public ConcurrentDictionary<Guid, byte> Seen { get; } = new();
+    }
+}
+
+/// <summary>
+/// INV-04 under the worst case for room co-member fan-out: everyone is in ONE full room, so each status change has ~999
+/// observers, and the whole connected population drops and reconnects at once (e.g. a proxy restart).
+/// </summary>
+internal sealed class PresenceWaveScenario : IScenario
+{
+    public string Name => "PresenceWave";
+
+    public string Guards => "INV-04, INV-02";
+
+    public string Describe(LoadTestOptions o)
+        => $"One public room filled to {o.RoomParticipants} members; {Wavers(o)} connected users all go offline at once, then all reconnect at once, " +
+           $"watched by {o.WaveWatchers} stable connected members; measure change→notification per watcher, p95 < {o.PresenceP95.TotalSeconds:0.#} s, no missed notifications.";
+
+    private static int Wavers(LoadTestOptions o) => Math.Max(1, o.ConcurrentUsers - o.WaveWatchers);
+
+    public async Task<ScenarioResult> RunAsync(LoadTestOptions o, CancellationToken ct)
+    {
+        using var api = new LoadApi(o.BaseUrl);
+        var runId = LoadApi.NewRunId();
+        var wavers = Wavers(o);
+        var watcherCount = Math.Min(o.WaveWatchers, o.ConcurrentUsers - 1);
+        ScenarioSupport.Log(Name, $"registering {o.RoomParticipants} users");
+        var users = await api.RegisterManyAsync(runId, "v", o.RoomParticipants, ct);
+        var watchers = users[..watcherCount];
+        var flippers = users[watcherCount..(watcherCount + wavers)];
+        await api.SignInManyAsync(users, ct);
+        var room = await api.SendJsonAsync(HttpMethod.Post, "/api/rooms", users[0], new { name = $"lt-{runId}-wave", description = "load test", visibility = "public" }, ct);
+        var roomId = room.GetProperty("id").GetGuid();
+        ScenarioSupport.Log(Name, $"joining {users.Length - 1} members");
+        await Parallel.ForEachAsync(users.Skip(1), new ParallelOptions { MaxDegreeOfParallelism = 32, CancellationToken = ct },
+            async (u, token) => await api.SendJsonAsync(HttpMethod.Post, $"/api/rooms/{roomId}/join", u, null, token));
+
+        var all = new LatencyRecorder();
+        var byKind = new ConcurrentDictionary<string, LatencyRecorder>();
+        var errors = new ConcurrentQueue<string>();
+        var current = new ConcurrentDictionary<Guid, Step>();
+        var watcherHubs = new List<HubConnection>();
+        var flipperHubs = new HubConnection?[wavers];
+        try
+        {
+            foreach (var w in watchers)
+            {
+                var hub = api.BuildHub(w);
+                var me = w.Id;
+                hub.On<JsonElement>("PresenceChanged", m =>
+                {
+                    var arrived = Stopwatch.GetTimestamp();
+                    if (current.TryGetValue(m.GetProperty("userId").GetGuid(), out var step)
+                        && step.Status == m.GetProperty("status").GetString() && step.Seen.TryAdd(me, 0))
+                    {
+                        var latency = Stopwatch.GetElapsedTime(step.StartedAt, arrived);
+                        all.Record(latency);
+                        byKind.GetOrAdd(step.Kind, _ => new LatencyRecorder()).Record(latency);
+                    }
+                });
+                watcherHubs.Add(hub);
+            }
+
+            ScenarioSupport.Log(Name, $"connecting {watcherCount} watchers and {wavers} members");
+            await Parallel.ForEachAsync(watcherHubs, new ParallelOptions { MaxDegreeOfParallelism = 64, CancellationToken = ct }, async (h, token) => await h.StartAsync(token));
+            await Parallel.ForEachAsync(Enumerable.Range(0, wavers), new ParallelOptions { MaxDegreeOfParallelism = 64, CancellationToken = ct }, async (i, token) =>
+            {
+                var hub = api.BuildHub(flippers[i]);
+                await hub.StartAsync(token);
+                flipperHubs[i] = hub;
+            });
+            await Task.Delay(TimeSpan.FromSeconds(10), ct); // let the initial online notifications drain
+
+            async Task RunPhaseAsync(string kind, string status, Func<int, CancellationToken, Task> act, TimeSpan timeout)
+            {
+                var started = Stopwatch.GetTimestamp();
+                for (var i = 0; i < wavers; i++)
+                {
+                    current[flippers[i].Id] = new Step(kind, status, started, watcherCount);
+                }
+
+                // Fully parallel: every member changes state at the same instant. The clock starts before any of them acts.
+                await Task.WhenAll(Enumerable.Range(0, wavers).Select(async i =>
+                {
+                    try
+                    {
+                        await act(i, ct);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        errors.Enqueue($"{kind} {flippers[i].Username}: {ex.GetType().Name} {ex.Message}");
+                    }
+                }));
+                var actDone = ScenarioSupport.Since(started);
+                var waitStart = Stopwatch.GetTimestamp();
+                while (ScenarioSupport.Since(waitStart) < timeout && current.Values.Any(s => s.Status == status && s.Seen.Count < s.Expected))
+                {
+                    await Task.Delay(100, ct);
+                }
+
+                var missed = flippers.Sum(f => current[f.Id].Expected - current[f.Id].Seen.Count);
+                if (missed > 0)
+                {
+                    errors.Enqueue($"{kind}: {missed} notification(s) never arrived within {timeout.TotalSeconds:0} s");
+                }
+
+                ScenarioSupport.Log(Name, $"{kind}: all {wavers} acted within {actDone.TotalMilliseconds:0} ms; {byKind.GetValueOrDefault(kind)?.Summary() ?? "n=0"}, missed {missed}");
+            }
+
+            var settle = TimeSpan.FromSeconds(60);
+            await RunPhaseAsync("offline", "offline", async (i, token) => await flipperHubs[i]!.StopAsync(token), settle);
+            await RunPhaseAsync("online", "online", async (i, token) =>
+            {
+                await flipperHubs[i]!.DisposeAsync();
+                var hub = api.BuildHub(flippers[i]);
+                flipperHubs[i] = hub;
+                await hub.StartAsync(token);
+            }, settle);
         }
         finally
         {

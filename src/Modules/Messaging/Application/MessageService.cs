@@ -347,39 +347,38 @@ internal sealed partial class MessageService(
     public async Task<UnreadDto> UnreadAsync(UserId me, CancellationToken ct)
     {
         var user = me.Value;
-        var markers = await db.ReadMarkers.AsNoTracking().Where(r => r.UserId == user)
-            .ToDictionaryAsync(r => r.ConversationId, r => r.LastReadMessageId, ct);
-        var directs = await db.Conversations.AsNoTracking()
-            .Where(c => c.Kind == ConversationKind.Direct && (c.DirectUserLowId == user || c.DirectUserHighId == user))
-            .Select(c => c.Id)
-            .ToListAsync(ct);
 
+        // Access is decided from what is already known instead of one GetAccessOrDenyAsync per conversation (INV-52 stays
+        // fail-closed: nothing is listed unless it is positively derived here, and any query failure fails the call):
+        //  - room conversation: readable exactly when the room is in GetRoomsOfAsync, which agrees with GetRoleAsync
+        //    (a banned or departed member is not listed, INV-66, INV-68);
+        //  - direct conversation: readable by its two participants in every DirectChatState (Active is read-write,
+        //    Frozen and NotFriends are read-only, see ConversationAccessQuery), so the participant filter is the whole decision.
+        // A read marker never grants access, so a marker for a room the user left contributes nothing.
         var roomIds = (await rooms.GetRoomsOfAsync(me, ct)).Select(r => (Guid?)r.Value).ToList();
-        var inRooms = await db.Conversations.AsNoTracking()
-            .Where(c => c.Kind == ConversationKind.Room && roomIds.Contains(c.RoomId))
-            .Select(c => c.Id)
+
+        // One round trip: the conversation list and a per-conversation count capped at 100 (spec §8.4), each count a bounded
+        // correlated subquery on (conversation_id, id) and the read marker (no marker means everything is unread, §2.7.1).
+        var counts = await db.Conversations.AsNoTracking()
+            .Where(c => (c.Kind == ConversationKind.Direct && (c.DirectUserLowId == user || c.DirectUserHighId == user))
+                        || (c.Kind == ConversationKind.Room && roomIds.Contains(c.RoomId)))
+            .Select(c => new
+            {
+                c.Id,
+                Count = db.Messages
+                    .Where(m => m.ConversationId == c.Id
+                                && m.AuthorId != user
+                                && m.Id > db.ReadMarkers
+                                    .Where(r => r.UserId == user && r.ConversationId == c.Id)
+                                    .Select(r => r.LastReadMessageId)
+                                    .FirstOrDefault())
+                    .Take(Limits.MaxUnreadCount)
+                    .Count(),
+            })
+            .Where(x => x.Count > 0)
             .ToListAsync(ct);
 
-        var items = new List<UnreadItemDto>();
-        foreach (var id in markers.Keys.Union(directs).Union(inRooms))
-        {
-            if (AccessRules.RequireRead(await access.GetAccessOrDenyAsync(new ConversationId(id), me, logger, ct)) is Fail)
-            {
-                continue;
-            }
-
-            var lastRead = markers.GetValueOrDefault(id);
-            var count = await db.Messages.AsNoTracking()
-                .Where(m => m.ConversationId == id && m.Id > lastRead && m.AuthorId != user)
-                .Take(100)
-                .CountAsync(ct);
-            if (count > 0)
-            {
-                items.Add(new UnreadItemDto(id, count));
-            }
-        }
-
-        return new UnreadDto(items);
+        return new UnreadDto(counts.Select(x => new UnreadItemDto(x.Id, x.Count)).ToList());
     }
 
     // --- helpers -------------------------------------------------------------------------------

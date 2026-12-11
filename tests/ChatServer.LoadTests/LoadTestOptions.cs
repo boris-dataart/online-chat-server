@@ -35,6 +35,9 @@ internal sealed record LoadTestOptions
     /// <summary>PresenceFlip: users whose status changes; everyone else watches ~50 of them as friends.</summary>
     public int Flippers { get; init; } = 20;
 
+    /// <summary>PresenceWave: stable connected observers; the other connected users (users - this) all reconnect at once.</summary>
+    public int WaveWatchers { get; init; } = 20;
+
     /// <summary>PresenceFlip: disconnect/reconnect rounds per flipper.</summary>
     public int PresenceRounds { get; init; } = 5;
 
@@ -79,6 +82,7 @@ internal sealed record LoadTestOptions
                 "--duration-seconds" => options with { Duration = TimeSpan.FromSeconds(Int()) },
                 "--senders" => options with { Senders = Int() },
                 "--flippers" => options with { Flippers = Int() },
+                "--wave-watchers" => options with { WaveWatchers = Int() },
                 "--presence-rounds" => options with { PresenceRounds = Int() },
                 "--afk-threshold-seconds" => options with { AfkThresholdSeconds = Int() },
                 "--scenario" => AddScenario(options, only, Next()),
@@ -118,6 +122,8 @@ internal sealed record LoadTestOptions
         Require(Duration > TimeSpan.Zero, "--duration-seconds must be positive.");
         Require(Senders >= 1, "--senders must be at least 1.");
         Require(Flippers >= 1, "--flippers must be at least 1.");
+        Require(WaveWatchers >= 1 && WaveWatchers < ConcurrentUsers, "--wave-watchers must be at least 1 and below --users.");
+        Require(ConcurrentUsers <= RoomParticipants, "--users cannot exceed --room-participants (PresenceWave puts every connected user in one room).");
         Require(PresenceRounds >= 1, "--presence-rounds must be at least 1.");
         Require(AfkThresholdSeconds >= 1, "--afk-threshold-seconds must be positive.");
 
