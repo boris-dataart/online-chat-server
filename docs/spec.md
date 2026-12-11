@@ -114,7 +114,7 @@ The application shall work correctly if the same user opens the chat in multiple
 
 **2.2.4 Active Sessions**
 
-The user shall be able to view a list of their active sessions, including browser/IP details, and log out selected sessions. Logging out from the **<u>current browser</u>** invalidates only the session for that browser. Other active sessions remain valid until the user explicitly logs them out from this screen or they expire naturally. A session that has not authenticated a single request within a few minutes of sign-in (for example because the browser refused the cookie) was never in use: it is not an active session and is removed.
+The user shall be able to view a list of their active sessions, including browser/IP details, and log out selected sessions. Logging out from the **<u>current browser</u>** invalidates only the session for that browser. Other active sessions remain valid until the user explicitly logs them out from this screen or they expire naturally.
 
 ------------------------------------------------------------------------
 
@@ -598,7 +598,6 @@ Where sections 1–7 are silent, these details apply. They fill gaps only: none 
 
 - On account deletion, §2.1.5 deletes only the rooms the user owns. Messages the user wrote in other rooms and in personal chats are kept. The author is shown as a deleted user.
 - Field limits the spec does not set: username 3–32 characters (letters, digits, `_`, `.`, `-`), password 8–128, email at most 320, room name at most 64, room description at most 1,024, friend-request text at most 500, attachment comment at most 1,024, file name at most 255. All are measured in characters.
-- Authentication endpoints are limited per client IP; excess requests get 429 with `Retry-After`.
 
 **8.2 Contacts (§2.3)**
 
