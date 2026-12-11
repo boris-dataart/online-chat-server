@@ -21,6 +21,7 @@ public sealed class CompositionTests(ChatServerFixture fx)
         [typeof(IPresenceTracker)] = "ChatServer.Modules.Presence.Domain.PresenceTracker",
         [typeof(IRealtimeNotifier)] = "ChatServer.Host.Realtime.HubRealtimeNotifier",
         [typeof(IIntegrationEventPublisher)] = "ChatServer.Host.Infrastructure.InProcessIntegrationEventPublisher",
+        [typeof(IOpenConnectionSessions)] = "ChatServer.Host.Realtime.HubSessionRegistry",
     };
 
     private static readonly Dictionary<Type, string[]> Handlers = new()

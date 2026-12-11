@@ -11,7 +11,7 @@ C4Component
         Component(hub, "ChatHub", "SignalR", "One connection per tab; groups user:{id}, conversation:{id}")
         Component(notifier, "HubRealtimeNotifier", "IRealtimeNotifier", "The only bridge from modules to SignalR")
         Component(bus, "In-process event publisher", "IIntegrationEventPublisher", "Ephemeral events only; durable events use each module's outbox (ADR-0015)")
-        Component(sessions, "HubSessionRegistry", "SessionRevoked handler", "Aborts open connections of a revoked session (ADR-0012)")
+        Component(sessions, "HubSessionRegistry", "SessionRevoked handler", "Aborts open connections of a revoked or expired session (ADR-0012, ADR-0027)")
         Component(subs, "ConversationSubscriptions", "Host", "Which tabs joined which conversation group (ADR-0013)")
 
         Component(identity, "Identity", "Module · schema identity", "Users, password hashes, server-side sessions, reset tokens")
@@ -41,6 +41,7 @@ C4Component
     Rel(messaging, bus, "ConversationDeleted, MessageAttachmentsClaimed")
     Rel(presence, bus, "PresenceChanged")
     Rel(bus, sessions, "SessionRevoked")
+    Rel(identity, sessions, "IOpenConnectionSessions")
     Rel(notifier, subs, "group removal")
     Rel(identity, db, "identity.*")
     Rel(attachments, files, "bytes")
@@ -84,19 +85,19 @@ flowchart TB
 
 | Module | Schema | Owns | Provides (Shared contract) | Consumes |
 |---|---|---|---|---|
-| Identity | `identity` | users, sessions, password_reset_tokens, outbox_messages | `IUserDirectory`, session auth scheme; publishes `UserDeleted`, `SessionRevoked` | n/a |
+| Identity | `identity` | users, sessions, password_reset_tokens, outbox_messages | `IUserDirectory`, session auth scheme; publishes `UserDeleted`, `SessionRevoked` (also when an open connection's session expires, ADR-0027) | `IOpenConnectionSessions` |
 | Social | `social` | friend_requests, friendships, user_bans, outbox_messages, inbox_messages | `IDirectChatPolicy`, `IPresenceObserverSource` (friends); publishes `UserBanned`, `FriendshipEnded` | `IUserDirectory`, `IPresenceTracker`, `IRealtimeNotifier` (`FriendRequestsChanged`, ADR-0022), `UserDeleted` |
 | Rooms | `rooms` | rooms, room_members, room_bans, room_invitations, outbox_messages, inbox_messages | `IRoomAccessQuery`, `IPresenceObserverSource` (co-members); publishes `RoomDeleted`, `RoomMemberRemoved` | `IUserDirectory`, `IDirectChatPolicy`, `IRealtimeNotifier` (`RoomAccessChanged`, `InvitationsChanged`, ADR-0022), `UserDeleted`, `UserBanned` |
 | Messaging | `messaging` | conversations, messages, read_markers, outbox_messages, inbox_messages | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessageAttachmentsClaimed`, `MessageDeleted` (no consumer yet) | `IRoomAccessQuery`, `IDirectChatPolicy`, `IUserDirectory`, `IAttachmentCatalog`, `IRealtimeNotifier`, `RoomDeleted`, `RoomMemberRemoved`, `UserBanned`, `FriendshipEnded` |
 | Attachments | `attachments` | attachments (+ files on the volume), inbox_messages | `IAttachmentCatalog` (read, `ClaimAsync`, `ReleaseAsync`) | `IConversationAccessQuery`, `ConversationDeleted`, `MessageAttachmentsClaimed` |
 | Presence | `presence` (reserved, no tables) | in-memory tab map | `IPresenceTracker`; publishes `PresenceChanged` | `IPresenceObserverSource` (implemented by Social and Rooms), `IRealtimeNotifier` |
-| Host | none | hub, `HubSessionRegistry`, `ConversationSubscriptions` | `IRealtimeNotifier`, `IIntegrationEventPublisher` | `IPresenceTracker`, `IConversationAccessQuery`, `SessionRevoked` |
+| Host | none | hub, `HubSessionRegistry`, `ConversationSubscriptions` | `IRealtimeNotifier`, `IOpenConnectionSessions`, `IIntegrationEventPublisher` | `IPresenceTracker`, `IConversationAccessQuery`, `SessionRevoked` |
 
 Each Shared contract has exactly one implementation, except `IPresenceObserverSource`, which Presence takes as a list. Every event has exactly the handlers listed above. `IntegrationTests/CompositionTests` checks both against the running Host.
 
 ADR-0006 lists the events that existed when it was accepted. This table is the current list; ADR-0012 added `SessionRevoked`, ADR-0013 added `IAttachmentCatalog` and `IPresenceObserverSource`.
 
-**Durable and ephemeral events (ADR-0015):** `UserDeleted`, `RoomDeleted`, `RoomMemberRemoved`, `ConversationDeleted`, `UserBanned`, `FriendshipEnded` and `MessageAttachmentsClaimed` are written to the publisher's `outbox_messages` in the same transaction as the change, and delivered after the commit or by the background dispatcher (at least once, with backoff). Consumers that change state record an `inbox_messages` marker in their own transaction, so each applies an event once. `PresenceChanged`, `SessionRevoked` and `MessageDeleted` stay in-process. `MessagePosted` no longer exists as an event (ADR-0024).
+**Durable and ephemeral events (ADR-0015):** `UserDeleted`, `RoomDeleted`, `RoomMemberRemoved`, `ConversationDeleted`, `UserBanned`, `FriendshipEnded` and `MessageAttachmentsClaimed` are written to the publisher's `outbox_messages` in the same transaction as the change, and delivered after the commit or by the background dispatcher (at least once, with backoff). Consumers that change state record an `inbox_messages` marker in their own transaction, so each applies an event once. A per-module retention sweep (ADR-0023) deletes processed outbox rows after `Outbox:RetentionHours` and inbox markers after the longer `Outbox:InboxRetentionHours`, and reports dead rows at Critical level; Attachments has an inbox but no outbox, so it only gets the inbox half. `PresenceChanged`, `SessionRevoked` and `MessageDeleted` stay in-process. `MessagePosted` no longer exists as an event (ADR-0024).
 
 **Sending a message with files (INV-83, ADR-0024):** Messaging asks `IAttachmentCatalog.ClaimAsync` to hold the drafts for this send, then in one transaction inserts the message and writes `MessageAttachmentsClaimed` to its outbox. After the commit the event is delivered inline (or by the background dispatcher after a crash) and Attachments binds the drafts that still carry the claim token. A claim that no message ever used expires.
 
