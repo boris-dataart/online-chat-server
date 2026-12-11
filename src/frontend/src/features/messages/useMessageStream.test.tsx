@@ -1,5 +1,5 @@
-import { act, renderHook, waitFor } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { act, render, renderHook, waitFor } from '@testing-library/react';
+import { useEffect, useLayoutEffect, type ReactNode } from 'react';
 import { describe, expect, it } from 'vitest';
 import { ApiContext } from '../../api/client';
 import { ApiError } from '../../api/errors';
@@ -80,6 +80,63 @@ describe('useMessageStream', () => {
     const calls = api.messaging.history.mock.calls.length;
     act(() => result.current.loadOlder());
     await act(() => result.current.catchUp());
+    expect(api.messaging.history.mock.calls.length).toBe(calls);
+  });
+
+  it('INV68_a_refresh_right_after_revocation_fetches_nothing_even_before_react_renders', async () => {
+    // A focus event, the 30 s tick or a hub reconnect can land between the revocation and React's next render. The guard
+    // must hold at once, not after an effect copies the new state into the ref: no request for a conversation that is gone.
+    const { api, result } = setup(100);
+    await waitFor(() => expect(result.current.state.status).toBe('ready'));
+    const { revoke, catchUp, loadOlder } = result.current;
+    const calls = api.messaging.history.mock.calls.length;
+
+    await act(async () => {
+      revoke();
+      // Same task as the revocation: React has not rendered, so no effect has run yet.
+      loadOlder();
+      await catchUp();
+    });
+
+    expect(api.messaging.history.mock.calls.length).toBe(calls);
+    expect(result.current.state.revoked).toBe(true);
+  });
+
+  it('INV68_an_effect_from_a_render_before_revocation_does_not_clear_the_guard', async () => {
+    // A layout effect revokes; React then flushes the passive effects of that same commit, whose state still says
+    // "not revoked", before it renders the revocation. Copying that state into the ref must not undo the guard.
+    const api: FakeApi = createFakeApi(alice);
+    const serve = pagedHistory(100, 'c-1');
+    api.messaging.history.mockImplementation(async (_id, query) => serve(query?.before, query?.limit));
+    let status = '';
+    function Harness({ revokeNow }: { revokeNow: boolean }) {
+      const stream = useMessageStream('c-1');
+      status = stream.state.status;
+      useLayoutEffect(() => {
+        if (revokeNow) stream.revoke();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [revokeNow]);
+      useEffect(() => {
+        if (revokeNow) void stream.catchUp();
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+      }, [revokeNow]);
+      return null;
+    }
+    const tree = (revokeNow: boolean) => (
+      <ApiContext.Provider value={api}>
+        <RealtimeContext.Provider value={createFakeHub()}>
+          <Harness revokeNow={revokeNow} />
+        </RealtimeContext.Provider>
+      </ApiContext.Provider>
+    );
+    const { rerender } = render(tree(false));
+    await waitFor(() => expect(status).toBe('ready'));
+    const calls = api.messaging.history.mock.calls.length;
+
+    await act(async () => {
+      rerender(tree(true));
+    });
+
     expect(api.messaging.history.mock.calls.length).toBe(calls);
   });
 

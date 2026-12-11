@@ -70,7 +70,9 @@ export function useMessageStream(conversationId: string): MessageStream {
   );
 
   useEffect(() => {
-    stateRef.current = state;
+    // Revocation is terminal for this instance (the reducer ignores everything after it; "Check again" remounts), so an
+    // effect from a render older than `revoke()` must not copy `revoked: false` back over the flag `revoke` set at once.
+    stateRef.current = stateRef.current.revoked ? { ...state, revoked: true } : state;
   });
 
   const abortSignal = useCallback(() => {
@@ -79,6 +81,9 @@ export function useMessageStream(conversationId: string): MessageStream {
   }, []);
 
   const revoke = useCallback(() => {
+    // Mark it now, not when the effect above next copies the state: a refocus, tick or reconnect that lands before React
+    // renders reads the ref, and must not fetch a conversation that is gone (INV-68).
+    stateRef.current = { ...stateRef.current, revoked: true };
     abortRef.current?.abort();
     dispatch({ type: 'revoked' });
   }, []);
