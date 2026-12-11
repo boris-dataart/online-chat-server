@@ -39,7 +39,8 @@ describe('Sidebar', () => {
 
     await user.click(await within(sidebar).findByRole('link', { name: /general/ }));
 
-    // Spec §4.1.1: entering a room folds the room lists; only the open room stays, and contacts stay reachable.
+    // Spec §4.1.1: entering a room folds the room lists; only the open room (and any room with unread messages, see
+    // INV83_a_folded_group_*) stays, and contacts stay reachable.
     expect(publicGroup).toHaveAttribute('aria-expanded', 'false');
     expect(within(sidebar).getByRole('button', { name: 'Private Rooms' })).toHaveAttribute('aria-expanded', 'false');
     expect(within(sidebar).getByRole('link', { name: /general/ })).toHaveAttribute('aria-current', 'page');
@@ -47,6 +48,105 @@ describe('Sidebar', () => {
     expect(within(sidebar).queryByRole('link', { name: /core-team/ })).not.toBeInTheDocument();
     expect(within(sidebar).getByRole('button', { name: 'Friends' })).toHaveAttribute('aria-expanded', 'true');
     expect(within(sidebar).getByRole('link', { name: /bob/ })).toBeInTheDocument();
+  });
+
+  it('INV83_a_folded_group_still_shows_every_room_and_contact_with_unread_messages', async () => {
+    // Spec §2.7.1, §4.4: the indicator sits near the room or contact name, so compaction (§4.1.1) folds away only
+    // what has nothing new.
+    const user = userEvent.setup();
+    const api = setup();
+    api.rooms.mine.mockResolvedValue([
+      room({ id: 'r-1', name: 'general', visibility: 'Public' }),
+      room({ id: 'r-2', name: 'random', visibility: 'Public' }),
+      room({ id: 'r-4', name: 'quiet', visibility: 'Public' }),
+      room({ id: 'r-3', name: 'core-team', visibility: 'Private' }),
+    ]);
+    api.messaging.unread.mockResolvedValue({
+      conversations: [
+        { conversationId: 'c-r-2', count: 3, kind: 'room', roomId: 'r-2', otherUserId: null },
+        { conversationId: 'c-r-3', count: 1, kind: 'room', roomId: 'r-3', otherUserId: null },
+        { conversationId: 'c-direct-u-bob', count: 4, kind: 'direct', roomId: null, otherUserId: 'u-bob' },
+      ],
+    });
+    renderApp(api, '/rooms/r-1');
+    const sidebar = await sidebarOf();
+
+    expect(within(sidebar).getByRole('button', { name: 'Public Rooms' })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(sidebar).getByRole('button', { name: 'Private Rooms' })).toHaveAttribute('aria-expanded', 'false');
+    const random = await within(sidebar).findByRole('link', { name: /random/ });
+    expect(within(random).getByRole('img', { name: '3 unread messages' })).toBeInTheDocument();
+    const coreTeam = within(sidebar).getByRole('link', { name: /core-team/ });
+    expect(within(coreTeam).getByRole('img', { name: '1 unread message' })).toBeInTheDocument();
+    expect(within(sidebar).getByRole('link', { name: /general/ })).toHaveAttribute('aria-current', 'page');
+    expect(within(sidebar).queryByRole('link', { name: /quiet/ })).not.toBeInTheDocument();
+
+    // A contact group folded by hand keeps its unread entries too.
+    await user.click(within(sidebar).getByRole('button', { name: 'Friends' }));
+    expect(within(sidebar).getByRole('button', { name: 'Friends' })).toHaveAttribute('aria-expanded', 'false');
+    const bob = within(sidebar).getByRole('link', { name: /bob/ });
+    expect(within(bob).getByRole('img', { name: '4 unread messages' })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('link', { name: /carol/ })).not.toBeInTheDocument();
+  });
+
+  it('INV83_a_folded_contact_group_keeps_the_open_personal_chat_and_former_contacts_with_unread_messages', async () => {
+    const user = userEvent.setup();
+    const api = setup();
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-dave', 'dave'), formerContact('u-erin', 'erin')]);
+    api.messaging.unread.mockResolvedValue({
+      conversations: [{ conversationId: 'c-direct-u-dave', count: 2, kind: 'direct', roomId: null, otherUserId: 'u-dave' }],
+    });
+    renderApp(api, '/direct/u-carol');
+    const sidebar = await sidebarOf();
+    await within(sidebar).findByRole('link', { name: /dave/ });
+
+    await user.click(within(sidebar).getByRole('button', { name: 'Friends' }));
+    expect(within(sidebar).getByRole('link', { name: /carol/ })).toHaveAttribute('href', '/direct/u-carol');
+    expect(within(sidebar).queryByRole('link', { name: /bob/ })).not.toBeInTheDocument();
+
+    await user.click(within(sidebar).getByRole('button', { name: 'Former contacts' }));
+    const dave = within(sidebar).getByRole('link', { name: /dave/ });
+    expect(within(dave).getByRole('img', { name: '2 unread messages' })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('link', { name: /erin/ })).not.toBeInTheDocument();
+  });
+
+  it('INV83_the_collapsed_rail_shows_the_total_unread_on_its_expand_button', async () => {
+    // Spec §2.7.1, §4.4: with the list collapsed to a rail no name is visible, so the rail itself says there is something new.
+    window.localStorage.setItem('chat.sidebar.collapsed', '1');
+    const api = setup();
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-dave', 'dave')]);
+    api.messaging.unread.mockResolvedValue({
+      conversations: [
+        { conversationId: 'c-r-2', count: 3, kind: 'room', roomId: 'r-2', otherUserId: null },
+        { conversationId: 'c-direct-u-bob', count: 4, kind: 'direct', roomId: null, otherUserId: 'u-bob' },
+        { conversationId: 'c-direct-u-dave', count: 1, kind: 'direct', roomId: null, otherUserId: 'u-dave' },
+      ],
+    });
+    renderApp(api, '/');
+    const sidebar = await sidebarOf();
+
+    await within(sidebar).findByRole('button', { name: 'Expand rooms and contacts, 8 unread messages' });
+    expect(sidebar.querySelector('[class*="railUnread"]')).toHaveTextContent(/^8$/);
+  });
+
+  it('INV83_the_collapsed_rail_says_100_plus_at_the_cap_and_nothing_without_unread', async () => {
+    window.localStorage.setItem('chat.sidebar.collapsed', '1');
+    const api = setup();
+    api.messaging.unread.mockResolvedValue({
+      conversations: [
+        { conversationId: 'c-r-2', count: 100, kind: 'room', roomId: 'r-2', otherUserId: null },
+        { conversationId: 'c-direct-u-bob', count: 4, kind: 'direct', roomId: null, otherUserId: 'u-bob' },
+      ],
+    });
+    const { unmount } = renderApp(api, '/');
+    const capped = await sidebarOf();
+    await within(capped).findByRole('button', { name: 'Expand rooms and contacts, 100 or more unread messages' });
+    expect(capped.querySelector('[class*="railUnread"]')).toHaveTextContent(/^100\+$/);
+    unmount();
+
+    renderApp(setup(), '/');
+    const quiet = await sidebarOf();
+    await within(quiet).findByRole('button', { name: 'Expand rooms and contacts' });
+    expect(quiet.querySelector('[class*="railUnread"]')).toBeNull();
   });
 
   it('manual_toggle_applies_only_while_a_room_is_open', async () => {

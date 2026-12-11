@@ -3,7 +3,7 @@ import { useApi } from '../../api/client';
 import type { UnreadItem } from '../../api/messaging';
 import { useAutoRefresh, type RefreshPush } from '../../data/useAutoRefresh';
 import { Limits } from '../../limits';
-import { useHubEvent, useOnHubConnected } from '../../realtime/RealtimeProvider';
+import { useHubEvent, useRealtime } from '../../realtime/RealtimeProvider';
 
 export interface UnreadStore {
   /** Unread messages in a room. At most Limits.MaxUnreadCount: that value means "that many or more". */
@@ -154,10 +154,16 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
 
   useAutoRefresh(refresh, { pushes: UnreadPushes });
 
-  // Pushes sent while the hub was down are lost, so what earlier pushes recorded no longer says which messages the badge covers.
-  useOnHubConnected(() => {
-    pushedUpTo.current.clear();
-  });
+  // Pushes sent while the hub was down are lost, so what earlier pushes recorded no longer says which messages the badge
+  // covers. Forget it the moment the connection drops: the reconnect's own listeners run only after the conversations are
+  // joined again, and a push (a read marker from another tab) can arrive before that.
+  const hub = useRealtime();
+  useEffect(() => {
+    if (!hub) return;
+    return hub.onStatusChange(() => {
+      if (hub.status !== 'connected') pushedUpTo.current.clear();
+    });
+  }, [hub]);
 
   useHubEvent('MessageNotification', (push) => {
     // The notification can overtake the marker's push or lose the race to it: a message the marker already covers is read.
