@@ -1,5 +1,5 @@
 /**
- * Mirrors src/ChatServer.Shared/Primitives/Limits.cs (spec §2.5.2, §3.4, §8.1).
+ * Mirrors src/ChatServer.Shared/Primitives/Limits.cs (spec §2.5.2, §3.4, ADR-0029 §1).
  * The server is authoritative; these only drive client-side hints and validation.
  * Keep in step with Limits.cs: tests/ChatServer.UnitTests/FrontendLimitsTests.cs fails on drift.
  *

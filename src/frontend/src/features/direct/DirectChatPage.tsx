@@ -18,7 +18,7 @@ import { useWatchedPresence } from '../presence/PresenceProvider';
 
 /**
  * A personal chat (spec §2.5). When the chat is frozen (a user ban, or the friendship ended;
- * INV-41, INV-42, spec §8.4) the history stays visible, a banner says why and the composer is
+ * INV-41, INV-42, ADR-0029 §4) the history stays visible, a banner says why and the composer is
  * disabled. The server pushes `ConversationStateChanged` when that happens, and the view refetches.
  */
 export function DirectChatPage() {

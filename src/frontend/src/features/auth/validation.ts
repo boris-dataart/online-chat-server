@@ -1,7 +1,7 @@
 import { Limits } from '../../limits';
 
 /**
- * Client-side checks mirroring src/Modules/Identity/Domain/RegistrationRules.cs (spec §2.1, §8.1).
+ * Client-side checks mirroring src/Modules/Identity/Domain/RegistrationRules.cs (spec §2.1, ADR-0029 §1).
  * They only save a round trip; the server re-checks everything and its answer wins.
  * Lengths count UTF-16 code units, the same unit as the server's `string.Length`.
  */

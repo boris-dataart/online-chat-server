@@ -1,7 +1,7 @@
 import { ApiError, describeError } from '../../api/errors';
 import { SocialErrors } from '../../api/social';
 
-/** Reasons a friend request can fail, in plain words (spec §2.3.2, §8.2). */
+/** Reasons a friend request can fail, in plain words (spec §2.3.2, ADR-0029 §2). */
 export function describeFriendRequestError(error: unknown): string {
   if (error instanceof ApiError) {
     switch (error.code) {

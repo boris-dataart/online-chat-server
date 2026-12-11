@@ -73,7 +73,7 @@ public sealed record MessageAttachmentsClaimed(
     Guid ClaimToken,
     IReadOnlyList<AttachmentId> AttachmentIds) : IntegrationEvent, IDurableIntegrationEvent;
 
-/// <summary>Messaging: a message was hard-deleted (spec §2.5.5). Its attachments stay stored (spec §2.4.8, §8.4). No consumer yet.</summary>
+/// <summary>Messaging: a message was hard-deleted (spec §2.5.5). Its attachments stay stored (spec §2.4.8, ADR-0029 §4). No consumer yet.</summary>
 public sealed record MessageDeleted(ConversationId ConversationId, MessageId MessageId, UserId DeletedBy) : IntegrationEvent, IEphemeralIntegrationEvent;
 
 /// <summary>Presence: a user's aggregated status changed (INV-04).</summary>

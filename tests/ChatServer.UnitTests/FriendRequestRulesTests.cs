@@ -31,7 +31,7 @@ public sealed class FriendRequestRulesTests
     [Fact]
     public void INV40_text_limit_is_measured_in_characters()
     {
-        var exactly = new string('é', Limits.MaxFriendRequestTextLength); // spec §8.1: characters, not bytes
+        var exactly = new string('é', Limits.MaxFriendRequestTextLength); // ADR-0029 §1: characters, not bytes
         Assert.Null(CodeOf(FriendRequestRules.Validate(A, B, exactly, PairState.None)));
         Assert.Equal("social.text_too_long", CodeOf(FriendRequestRules.Validate(A, B, exactly + "a", PairState.None)));
     }
