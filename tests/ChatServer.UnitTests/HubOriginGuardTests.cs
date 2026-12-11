@@ -65,6 +65,29 @@ public sealed class HubOriginGuardTests
     public void INV24_options_validation_rejects_anything_that_is_not_an_origin(string origin)
         => Assert.True(Validate(origin).Failed);
 
+    [Theory]
+    [InlineData("/hubs/chat", true)]
+    [InlineData("/hubs/chat/negotiate", true)]
+    [InlineData("/HUBS/chat", true)]
+    [InlineData("/hubs", true)]
+    [InlineData("//hubs/chat", true)] // nginx forwards a doubled slash as sent
+    [InlineData("///hubs/chat/negotiate", true)]
+    [InlineData("/hubsx/chat", false)]
+    [InlineData("/api/hubs/chat", false)]
+    [InlineData("/", false)]
+    [InlineData("", false)]
+    public void INV24_the_guard_applies_to_a_hub_path_even_with_doubled_slashes(string path, bool guarded)
+        => Assert.Equal(guarded, HubOriginGuard.Applies(new Microsoft.AspNetCore.Http.PathString(path)));
+
+    [Fact]
+    public void INV24_a_logged_origin_is_cut_to_a_bounded_length()
+    {
+        var logged = HubOriginGuard.Describe(new StringValues(new string('a', 10_000)));
+
+        Assert.True(logged.Length <= HubOriginGuard.MaxLoggedOriginLength + 3);
+        Assert.Equal("http://localhost:9000", HubOriginGuard.Describe(new StringValues("http://localhost:9000")));
+    }
+
     [Fact]
     public void INV24_options_validation_rejects_an_empty_allow_list()
         => Assert.True(new HubOriginOptionsValidator().Validate(null, new HubOriginOptions { AllowedOrigins = [] }).Failed);

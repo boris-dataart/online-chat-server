@@ -2,7 +2,12 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Net.WebSockets;
 using System.Text.Json;
+using ChatServer.Host.Infrastructure;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace ChatServer.IntegrationTests;
 
@@ -106,6 +111,51 @@ public sealed class HubOriginGuardTests(ChatServerFixture fx)
         using var response = await NegotiateAsync(_w.Factory, sessionToken: null, "http://localhost:9000");
 
         await AssertRefusedAsync(response);
+    }
+
+    [Fact]
+    public async Task INV24_a_doubled_slash_hub_path_from_a_foreign_origin_is_refused()
+    {
+        // nginx merges slashes to pick its location but forwards the URI as sent, so the guard must not depend on routing.
+        var client = _w.Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(client.BaseAddress!, "/").ToString().TrimEnd('/') + "//hubs/chat/negotiate?negotiateVersion=1");
+        request.Headers.Add("Origin", "http://localhost:9000");
+
+        await AssertRefusedAsync(await client.SendAsync(request, Ct));
+    }
+
+    [Fact]
+    public async Task INV24_a_long_polling_get_without_origin_needs_a_live_connection_token()
+    {
+        // A cross-site no-cors GET carries no Origin and the guard lets it through (ADR-0038): what protects it is the
+        // connection token a page can never read, because negotiate is POST-only and its response is unreadable cross-origin.
+        var user = await _w.UserAsync();
+        var client = _w.Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
+
+        foreach (var query in new[] { string.Empty, "?id=not-a-live-token" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/hubs/chat" + query, UriKind.Relative));
+            request.Headers.Add("Cookie", $"chat_session={user.Token}");
+
+            using var response = await client.SendAsync(request, Ct);
+
+            Assert.False(response.IsSuccessStatusCode, $"GET /hubs/chat{query} with no Origin answered {(int)response.StatusCode}");
+        }
+    }
+
+    [Fact]
+    public void INV24_every_mapped_hub_endpoint_is_under_the_guarded_prefix()
+    {
+        // The guard's scope is a path rule; a hub mapped outside it would skip the Origin check silently.
+        var hubs = _w.Factory.Services.GetServices<EndpointDataSource>()
+            .SelectMany(d => d.Endpoints)
+            .OfType<RouteEndpoint>()
+            .Where(e => e.Metadata.GetMetadata<HubMetadata>() is not null)
+            .Select(e => e.RoutePattern.RawText ?? string.Empty)
+            .ToList();
+
+        Assert.NotEmpty(hubs);
+        Assert.All(hubs, route => Assert.True(HubOriginGuard.Applies(new PathString(route)), $"hub route {route} is outside the guarded prefix"));
     }
 
     [Fact]

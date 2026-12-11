@@ -80,6 +80,10 @@ upgrade() {
 # The refusal comes first: it happens before the connection token is used, so the same token still opens below.
 foreign=$(upgrade 'http://localhost:9000')
 test "$foreign" = "403" || fail "WebSocket upgrade from a foreign Origin answered $foreign, expected 403"
+# A doubled slash is merged by nginx when it picks the location but forwarded as sent; the guard must still apply (#48 audit).
+slashes=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 --path-as-is -X POST \
+  -H 'Origin: http://localhost:9000' "http://localhost:8081//hubs/chat/negotiate?negotiateVersion=1" || true)
+test "$slashes" = "403" || fail "negotiate on //hubs/chat from a foreign Origin answered $slashes, expected 403"
 ws=$(upgrade 'http://localhost:8081')
 rm -f "$jar"
 test "$ws" = "101" || fail "WebSocket upgrade answered $ws, expected 101"
