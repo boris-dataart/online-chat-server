@@ -1,5 +1,5 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
-import { HubMethods } from './events';
+import { HubMethods, type HubEventPayloads } from './events';
 
 /** ChatHub route (ADR-0004). Authenticated by the session cookie; one connection = one tab. */
 export const HubPath = '/hubs/chat';
@@ -10,6 +10,8 @@ export interface HubConnectionLike {
   start(): Promise<void>;
   stop(): Promise<void>;
   invoke(method: string, ...args: unknown[]): Promise<unknown>;
+  on(event: string, handler: (...args: any[]) => void): void; // eslint-disable-line @typescript-eslint/no-explicit-any
+  off(event: string, handler: (...args: any[]) => void): void; // eslint-disable-line @typescript-eslint/no-explicit-any
   onclose(callback: (error?: Error) => void): void;
   onreconnecting(callback: (error?: Error) => void): void;
   onreconnected(callback: (connectionId?: string) => void): void;
@@ -60,6 +62,9 @@ export interface HubManagerOptions {
   random?: () => number;
 }
 
+export type HubEventName = keyof HubEventPayloads;
+export type HubEventHandler<K extends HubEventName> = (payload: HubEventPayloads[K]) => void;
+
 export interface HubManager {
   start(): Promise<void>;
   stop(): Promise<void>;
@@ -69,6 +74,22 @@ export interface HubManager {
    * input earlier than it happened.
    */
   reportActivity(): void;
+  /**
+   * Listens to a server push. Safe to call before the connection exists: handlers are bound to
+   * every connection the manager creates. Returns the unsubscribe function.
+   */
+  subscribe<K extends HubEventName>(event: K, handler: HubEventHandler<K>): () => void;
+  /**
+   * Calls `listener` whenever the hub (re)connects. Pushes sent while the tab was disconnected are
+   * lost, so features refetch their lists here. Returns the unsubscribe function.
+   */
+  onConnected(listener: () => void): () => void;
+  /**
+   * Subscribes this tab to a conversation's pushes. Server groups die with the connection, so the
+   * manager joins again after every reconnect until `leaveConversation`.
+   */
+  joinConversation(conversationId: string): void;
+  leaveConversation(conversationId: string): void;
   readonly connection: HubConnectionLike | null;
 }
 
@@ -83,6 +104,48 @@ export function createHubManager({
   let active = false;
   let retryHandle: unknown = null;
   let activityPending = false;
+  const handlers = new Map<HubEventName, Set<(payload: unknown) => void>>();
+  const bound = new Set<HubEventName>();
+  const connectedListeners = new Set<() => void>();
+  const joined = new Set<string>();
+
+  function bindEvent(current: HubConnectionLike, event: HubEventName) {
+    if (bound.has(event)) return;
+    bound.add(event);
+    current.on(event, (payload: unknown) => {
+      for (const handler of [...(handlers.get(event) ?? [])]) handler(payload);
+    });
+  }
+
+  const joinAttempts = new Map<string, number>();
+  let joinCounter = 0;
+
+  /**
+   * Joins on the server. A refusal while the connection is up (access denied) forgets the id; a failure
+   * because the connection dropped keeps it, since the next connect joins again. A failure that belongs
+   * to an older attempt (the id was left and joined again since) changes nothing.
+   */
+  function invokeJoin(current: HubConnectionLike, id: string) {
+    const attempt = ++joinCounter;
+    joinAttempts.set(id, attempt);
+    current.invoke(HubMethods.joinConversation, id).catch(() => {
+      if (joinAttempts.get(id) === attempt && current.state === HubConnectionState.Connected) {
+        joined.delete(id);
+        joinAttempts.delete(id);
+      }
+    });
+  }
+
+  function rejoinConversations(current: HubConnectionLike) {
+    for (const id of [...joined]) invokeJoin(current, id);
+  }
+
+  /** Runs after the first connect and after every automatic reconnect. */
+  function afterConnected(current: HubConnectionLike) {
+    flushActivity(current);
+    rejoinConversations(current);
+    for (const listener of [...connectedListeners]) listener();
+  }
 
   function sendActivity(current: HubConnectionLike) {
     activityPending = false;
@@ -121,7 +184,7 @@ export function createHubManager({
   async function connect(current: HubConnectionLike) {
     try {
       await current.start();
-      flushActivity(current);
+      afterConnected(current);
     } catch {
       if (!active || connection !== current) return;
       if (await checkSessionOrStop()) scheduleRetry(current);
@@ -133,11 +196,13 @@ export function createHubManager({
     active = true;
     const current = createConnection();
     connection = current;
+    bound.clear();
+    for (const event of handlers.keys()) bindEvent(current, event);
 
     current.onreconnecting(() => {
       if (active && connection === current) void checkSessionOrStop();
     });
-    current.onreconnected(() => flushActivity(current));
+    current.onreconnected(() => afterConnected(current));
     current.onclose(() => {
       if (!active || connection !== current) return;
       void checkSessionOrStop().then((stillValid) => {
@@ -167,10 +232,49 @@ export function createHubManager({
     }
   }
 
+  function subscribe<K extends HubEventName>(event: K, handler: HubEventHandler<K>) {
+    let set = handlers.get(event);
+    if (!set) {
+      set = new Set();
+      handlers.set(event, set);
+    }
+    set.add(handler as (payload: unknown) => void);
+    if (connection) bindEvent(connection, event);
+    return () => {
+      set.delete(handler as (payload: unknown) => void);
+    };
+  }
+
+  function onConnected(listener: () => void) {
+    connectedListeners.add(listener);
+    return () => {
+      connectedListeners.delete(listener);
+    };
+  }
+
+  function joinConversation(conversationId: string) {
+    joined.add(conversationId);
+    if (connection?.state === HubConnectionState.Connected) {
+      invokeJoin(connection, conversationId);
+    }
+  }
+
+  function leaveConversation(conversationId: string) {
+    joined.delete(conversationId);
+    joinAttempts.delete(conversationId);
+    if (connection?.state === HubConnectionState.Connected) {
+      connection.invoke(HubMethods.leaveConversation, conversationId).catch(() => undefined);
+    }
+  }
+
   return {
     start,
     stop,
     reportActivity,
+    subscribe,
+    onConnected,
+    joinConversation,
+    leaveConversation,
     get connection() {
       return connection;
     },

@@ -151,6 +151,81 @@ public sealed class RoomsTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV69_owner_and_admins_list_pending_invitations_with_inviter()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var admin = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        using var invitee = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner, "private");
+        await JoinInvitedAsync(owner, member, roomId);
+        await JoinInvitedAsync(owner, admin, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PutAsync(owner.Client, $"/api/rooms/{roomId}/admins/{admin.Id.Value}"));
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(member.Client, $"/api/rooms/{roomId}/invitations", new { username = invitee.Username }));
+
+        foreach (var viewer in new[] { owner, admin })
+        {
+            var list = await JsonAsync(await GetAsync(viewer.Client, $"/api/rooms/{roomId}/invitations"));
+            var row = Assert.Single(list.EnumerateArray());
+            Assert.Equal(invitee.Id.Value, row.GetProperty("inviteeId").GetGuid());
+            Assert.Equal(invitee.Username, row.GetProperty("inviteeUsername").GetString());
+            Assert.Equal(member.Id.Value, row.GetProperty("inviterId").GetGuid());
+            Assert.Equal(member.Username, row.GetProperty("inviterUsername").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task INV69_plain_member_gets_403_and_non_member_gets_404()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        using var outsider = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner, "private");
+        await JoinInvitedAsync(owner, member, roomId);
+
+        AssertStatus(HttpStatusCode.Forbidden, await GetAsync(member.Client, $"/api/rooms/{roomId}/invitations"));
+        AssertStatus(HttpStatusCode.NotFound, await GetAsync(outsider.Client, $"/api/rooms/{roomId}/invitations"));
+    }
+
+    [Fact]
+    public async Task INV69_a_removed_admin_gets_404_not_the_list()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var admin = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner, "private");
+        await JoinInvitedAsync(owner, admin, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PutAsync(owner.Client, $"/api/rooms/{roomId}/admins/{admin.Id.Value}"));
+        AssertStatus(HttpStatusCode.OK, await GetAsync(admin.Client, $"/api/rooms/{roomId}/invitations"));
+
+        AssertStatus(HttpStatusCode.NoContent, await DeleteAsync(owner.Client, $"/api/rooms/{roomId}/members/{admin.Id.Value}"));
+
+        AssertStatus(HttpStatusCode.NotFound, await GetAsync(admin.Client, $"/api/rooms/{roomId}/invitations"));
+    }
+
+    [Fact]
+    public async Task INV69_only_the_inviter_can_revoke_a_listed_invitation()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        using var invitee = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner, "private");
+        await JoinInvitedAsync(owner, member, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(member.Client, $"/api/rooms/{roomId}/invitations", new { username = invitee.Username }));
+        var id = (await JsonAsync(await GetAsync(owner.Client, $"/api/rooms/{roomId}/invitations")))[0].GetProperty("id").GetGuid();
+
+        // The owner sees the row but did not send it, so the withdraw rule (invitee or inviter) refuses.
+        AssertStatus(HttpStatusCode.NotFound, await DeleteAsync(owner.Client, $"/api/rooms/invitations/{id}"));
+        AssertStatus(HttpStatusCode.NoContent, await DeleteAsync(member.Client, $"/api/rooms/invitations/{id}"));
+        Assert.Equal(0, (await JsonAsync(await GetAsync(owner.Client, $"/api/rooms/{roomId}/invitations"))).GetArrayLength());
+    }
+
+    private static async Task JoinInvitedAsync(SeededUser owner, SeededUser user, Guid roomId)
+    {
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(owner.Client, $"/api/rooms/{roomId}/invitations", new { username = user.Username }));
+        await JoinAsync(user, roomId);
+    }
+
+    [Fact]
     public async Task INV67_private_rooms_are_absent_from_catalog_and_need_an_invitation()
     {
         using var owner = await _host.NewUserAsync();

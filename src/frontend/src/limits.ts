@@ -13,6 +13,7 @@ export const Limits = {
   MaxPasswordLength: 128,
   MaxRoomNameLength: 64,
   MaxRoomDescriptionLength: 1024,
+  MaxRoomParticipants: 1000,
   MaxFileNameLength: 255,
   MaxAttachmentCommentLength: 1024,
   MaxFriendRequestTextLength: 500,

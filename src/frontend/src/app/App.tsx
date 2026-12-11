@@ -5,6 +5,11 @@ import { ForgotPasswordPage } from '../features/auth/ForgotPasswordPage';
 import { RegisterPage } from '../features/auth/RegisterPage';
 import { ResetPasswordPage } from '../features/auth/ResetPasswordPage';
 import { SignInPage } from '../features/auth/SignInPage';
+import { ContactsPage } from '../features/contacts/ContactsPage';
+import { DirectChatPage } from '../features/direct/DirectChatPage';
+import { PrivateRoomsPage } from '../features/rooms/PrivateRoomsPage';
+import { PublicRoomsPage } from '../features/rooms/PublicRoomsPage';
+import { RoomPage } from '../features/rooms/RoomPage';
 import { SessionsPage } from '../features/sessions/SessionsPage';
 import { RealtimeProvider } from '../realtime/RealtimeProvider';
 import type { HubConnectionLike } from '../realtime/hubClient';
@@ -26,6 +31,11 @@ export function AppRoutes() {
       <Route element={<RequireAuth />}>
         <Route element={<AppShell />}>
           <Route index element={<ChatHome />} />
+          <Route path="/rooms" element={<PublicRoomsPage />} />
+          <Route path="/rooms/private" element={<PrivateRoomsPage />} />
+          <Route path="/rooms/:roomId" element={<RoomPage />} />
+          <Route path="/contacts" element={<ContactsPage />} />
+          <Route path="/direct/:userId" element={<DirectChatPage />} />
           <Route path="/sessions" element={<SessionsPage />} />
         </Route>
       </Route>

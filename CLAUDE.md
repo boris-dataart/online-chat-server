@@ -69,7 +69,7 @@ Keep the workflow's commands in step with the ones above.
 
 ```
 src/ChatServer.Host/          composition root: Program.cs, ChatHub, health, Dockerfile
-src/frontend/                 web client (React + TS + Vite): api/, auth/, realtime/, shell/, ui/, features/; nginx image (ADR-0016)
+src/frontend/                 web client (React + TS + Vite): api/, auth/, data/, realtime/, shell/, ui/, features/; nginx image (ADR-0016, ADR-0017)
 src/ChatServer.Shared/        Result/Error unions, IDs, Limits, contracts, integration events, persistence helper
 src/Modules/<Module>/         Identity · Social · Rooms · Messaging · Attachments · Presence
     <Module>Module.cs         the module's only public entry point: Add<Module>Module(...)
@@ -160,6 +160,7 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
 
 **Phase 3: web UI, in slices** (`src/frontend/`, ADR-0016):
 - Slice 1 (done): design tokens and the Appendix A shell; sign in, register, forgot and reset password; Sessions; change password and delete account; API and hub client wiring; `web` container.
-- Next: Slice 2 rooms, catalog and contacts; Slice 3 messages, composer, attachments and the admin modals.
+- Slice 2 (done): sidebar with accordion compaction, public catalog and Create Room, private rooms and invitations, contacts (friend requests, remove, user bans), read-only room and personal chat views with the frozen-chat state, the right-hand room panel and the five-tab Manage Room modal; data freshness per ADR-0017; `GET /api/rooms/{id}/invitations` (INV-69).
+- Next: Slice 3 messages, composer, attachments, unread counts and message deletion by admins.
 
 **Out of scope until the core is complete:** Jabber/XMPP (ADR-0010).

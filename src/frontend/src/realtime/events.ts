@@ -1,6 +1,8 @@
 /**
  * ChatHub contract (src/ChatServer.Host/Hubs/ChatHub.cs and the IRealtimeNotifier call sites).
- * Slice 1 only declares it; the room, message and presence screens subscribe in later slices.
+ * Features subscribe through `HubManager.subscribe` / `useHubEvent`. The server pushes nothing for
+ * membership, role, ban, invitation or friend-request changes (only the events below), so those
+ * lists are refreshed by the data stores instead (ADR-0017).
  */
 export const HubMethods = {
   reportActivity: 'ReportActivity',

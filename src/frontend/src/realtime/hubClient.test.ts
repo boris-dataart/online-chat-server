@@ -14,8 +14,21 @@ class FakeConnection implements HubConnectionLike {
   stop = vi.fn(async () => {
     this.state = HubConnectionState.Disconnected;
   });
-  invoke = vi.fn(async () => undefined);
+  invoke = vi.fn(async (..._args: unknown[]) => undefined);
   failStart = false;
+  listeners = new Map<string, Set<(...args: unknown[]) => void>>();
+
+  on(event: string, handler: (...args: unknown[]) => void) {
+    if (!this.listeners.has(event)) this.listeners.set(event, new Set());
+    this.listeners.get(event)!.add(handler);
+  }
+  off(event: string, handler: (...args: unknown[]) => void) {
+    this.listeners.get(event)?.delete(handler);
+  }
+  /** A server push. */
+  push(event: string, payload: unknown) {
+    for (const handler of this.listeners.get(event) ?? []) handler(payload);
+  }
 
   onclose(callback: (error?: Error) => void) {
     this.closeHandlers.push(callback);
@@ -175,6 +188,104 @@ describe('hub manager', () => {
 
     connection.reconnects();
     expect(connection.invoke).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('hub manager subscriptions', () => {
+  it('delivers pushes to handlers subscribed before and after the connection exists', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const early = vi.fn();
+    const late = vi.fn();
+    manager.subscribe('PresenceChanged', early);
+    await manager.start();
+    manager.subscribe('PresenceChanged', late);
+
+    connection.push('PresenceChanged', { userId: 'u1', status: 'afk' });
+
+    expect(early).toHaveBeenCalledWith({ userId: 'u1', status: 'afk' });
+    expect(late).toHaveBeenCalledTimes(1);
+    expect(connection.listeners.get('PresenceChanged')?.size).toBe(1);
+  });
+
+  it('stops delivering after unsubscribe', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    await manager.start();
+    const handler = vi.fn();
+    const unsubscribe = manager.subscribe('ConversationDeleted', handler);
+
+    unsubscribe();
+    connection.push('ConversationDeleted', { conversationId: 'c1' });
+
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it('binds handlers again on a connection created by a later start', async () => {
+    const first = new FakeConnection();
+    const second = new FakeConnection();
+    const connections = [first, second];
+    const manager = createHubManager({ createConnection: () => connections.shift()!, verifySession: async () => true });
+    const handler = vi.fn();
+    manager.subscribe('ConversationStateChanged', handler);
+    await manager.start();
+    await manager.stop();
+    await manager.start();
+
+    second.push('ConversationStateChanged', { conversationId: 'c1' });
+
+    expect(handler).toHaveBeenCalledTimes(1);
+  });
+
+  it('INV68_joined_conversations_are_joined_again_after_a_reconnect', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    manager.joinConversation('c1');
+    await manager.start();
+    expect(connection.invoke).toHaveBeenCalledWith('JoinConversation', 'c1');
+
+    connection.invoke.mockClear();
+    connection.serverAborts();
+    connection.reconnects();
+    expect(connection.invoke).toHaveBeenCalledWith('JoinConversation', 'c1');
+
+    manager.leaveConversation('c1');
+    expect(connection.invoke).toHaveBeenCalledWith('LeaveConversation', 'c1');
+    connection.invoke.mockClear();
+    connection.reconnects();
+    expect(connection.invoke).not.toHaveBeenCalledWith('JoinConversation', 'c1');
+  });
+
+  it('INV68_a_stale_failed_join_does_not_forget_a_later_join_of_the_same_conversation', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    await manager.start();
+    let failFirst: (error: Error) => void = () => undefined;
+    connection.invoke.mockImplementationOnce(() => new Promise((_, reject) => (failFirst = reject)));
+    manager.joinConversation('c1');
+    manager.leaveConversation('c1');
+    manager.joinConversation('c1');
+
+    failFirst(new Error('denied'));
+    await Promise.resolve();
+    await Promise.resolve();
+    connection.invoke.mockClear();
+    connection.serverAborts();
+    connection.reconnects();
+
+    expect(connection.invoke).toHaveBeenCalledWith('JoinConversation', 'c1');
+  });
+
+  it('tells listeners after the first connect and after each reconnect', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const listener = vi.fn();
+    manager.onConnected(listener);
+
+    await manager.start();
+    expect(listener).toHaveBeenCalledTimes(1);
+    connection.reconnects();
+    expect(listener).toHaveBeenCalledTimes(2);
   });
 });
 

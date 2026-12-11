@@ -1,4 +1,6 @@
 import { NavLink, Outlet } from 'react-router';
+import { useCurrentUser } from '../auth/useAuth';
+import { AppData } from './AppData';
 import { Sidebar } from './Sidebar';
 import { Logo, TopBar } from './TopBar';
 import styles from './shell.module.css';
@@ -8,14 +10,17 @@ import styles from './shell.module.css';
  * which takes the third column (it collapses to nothing when a page has none).
  */
 export function AppShell() {
+  const user = useCurrentUser();
   return (
-    <div className={styles.app}>
-      <TopBar />
-      <div className={styles.body}>
-        <Sidebar />
-        <Outlet />
+    <AppData key={user.userId}>
+      <div className={styles.app}>
+        <TopBar />
+        <div className={styles.body}>
+          <Sidebar />
+          <Outlet />
+        </div>
       </div>
-    </div>
+    </AppData>
   );
 }
 

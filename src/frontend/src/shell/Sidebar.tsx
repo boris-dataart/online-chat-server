@@ -1,4 +1,11 @@
 import { useId, useState, type ReactNode } from 'react';
+import { NavLink, useMatch } from 'react-router';
+import type { RoomView } from '../api/rooms';
+import { useContacts } from '../features/contacts/ContactsProvider';
+import { PresenceBadge } from '../features/presence/PresenceBadge';
+import { useWatchedPresence } from '../features/presence/PresenceProvider';
+import { CreateRoomDialog } from '../features/rooms/CreateRoomDialog';
+import { useRooms } from '../features/rooms/RoomsProvider';
 import { Button } from '../ui/Button';
 import styles from './shell.module.css';
 
@@ -20,10 +27,28 @@ function writeCollapsed(value: boolean) {
   }
 }
 
-/** Accordion group (spec §4.1.1: the room list compacts in accordion style). */
-function Group({ title, empty, children }: { title: string; empty: string; children?: ReactNode }) {
-  const [open, setOpen] = useState(true);
+interface GroupProps {
+  title: string;
+  count: number;
+  empty: string;
+  /** While a room is open the room lists compact (spec §4.1.1). */
+  compact?: boolean;
+  /** Rendered even when the group is folded, so the open room stays visible. */
+  pinned?: ReactNode;
+  children?: ReactNode;
+}
+
+/**
+ * Accordion group. By default open; while `compact` (a room is open) it folds to its header and
+ * the pinned item. A manual toggle is remembered separately for each mode, so leaving the room
+ * restores whatever the user had chosen outside it.
+ */
+function Group({ title, count, empty, compact = false, pinned, children }: GroupProps) {
+  const [choice, setChoice] = useState<{ normal?: boolean; compact?: boolean }>({});
   const listId = useId();
+  const mode = compact ? 'compact' : 'normal';
+  const open = choice[mode] ?? !compact;
+
   return (
     <div className={styles.group}>
       <button
@@ -31,27 +56,67 @@ function Group({ title, empty, children }: { title: string; empty: string; child
         className={styles.groupToggle}
         aria-expanded={open}
         aria-controls={listId}
-        onClick={() => setOpen((value) => !value)}
+        onClick={() => setChoice((current) => ({ ...current, [mode]: !open }))}
       >
         <span className={`${styles.caret} ${open ? styles.caretOpen : ''}`} aria-hidden="true">
           ›
         </span>
         <span className="truncate">{title}</span>
+        <span className={styles.groupCount} aria-hidden="true">
+          {count}
+        </span>
       </button>
       <div id={listId} hidden={!open}>
-        {children ?? <p className={styles.groupEmpty}>{empty}</p>}
+        {count === 0 ? <p className={styles.groupEmpty}>{empty}</p> : children}
       </div>
+      {open ? null : pinned}
     </div>
+  );
+}
+
+function RoomItem({ room }: { room: RoomView }) {
+  return (
+    <li>
+      <NavLink
+        to={`/rooms/${room.id}`}
+        className={({ isActive }) => `${styles.item} ${isActive ? styles.itemActive : ''}`}
+        title={room.name}
+      >
+        <span className="truncate"># {room.name}</span>
+        {room.myRole === 'Owner' || room.myRole === 'Admin' ? (
+          <span className={styles.itemMeta}>{room.myRole.toLowerCase()}</span>
+        ) : null}
+      </NavLink>
+    </li>
   );
 }
 
 /**
  * Rooms and contacts (Appendix A). Collapses to a narrow rail; the choice is remembered per browser.
- * Slice 1 draws the structure only: the lists are filled by the rooms and contacts slices.
+ * The search box filters the lists below it (my rooms and contacts), not the server.
  */
 export function Sidebar() {
   const [collapsed, setCollapsed] = useState(readCollapsed);
+  const [query, setQuery] = useState('');
+  const [creating, setCreating] = useState(false);
   const contentId = useId();
+  const { rooms, invitations } = useRooms();
+  const { friends, incoming } = useContacts();
+  const roomMatch = useMatch('/rooms/:roomId');
+  const directMatch = useMatch('/direct/:userId');
+  const activeRoomId = roomMatch && roomMatch.params.roomId !== 'private' ? roomMatch.params.roomId : undefined;
+  const statusOf = useWatchedPresence('sidebar', friends.map((f) => f.userId));
+
+  const needle = query.trim().toLowerCase();
+  const matches = (text: string) => needle === '' || text.toLowerCase().includes(needle);
+  const publicRooms = rooms.filter((r) => r.visibility === 'Public' && matches(r.name));
+  const privateRooms = rooms.filter((r) => r.visibility === 'Private' && matches(r.name));
+  const visibleFriends = friends.filter((f) => matches(f.username));
+  const compact = activeRoomId !== undefined;
+  const pinned = (list: RoomView[]) => {
+    const active = list.find((r) => r.id === activeRoomId);
+    return active ? <ul className={styles.items}><RoomItem room={active} /></ul> : null;
+  };
 
   function toggle() {
     setCollapsed((value) => {
@@ -67,9 +132,10 @@ export function Sidebar() {
           <input
             className={styles.search}
             type="search"
-            placeholder="Search rooms and contacts"
-            aria-label="Search rooms and contacts"
-            disabled
+            placeholder="Search my rooms and contacts"
+            aria-label="Search my rooms and contacts"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
           />
         )}
         <button
@@ -86,18 +152,66 @@ export function Sidebar() {
       </div>
       <div id={contentId} hidden={collapsed} className={styles.sidebarScroll}>
         <h2 className={styles.sectionTitle}>Rooms</h2>
-        <Group title="Public Rooms" empty="No public rooms joined yet." />
-        <Group title="Private Rooms" empty="No private rooms yet." />
+        <Group
+          title="Public Rooms"
+          count={publicRooms.length}
+          empty={needle ? 'No matching rooms.' : 'No public rooms joined yet.'}
+          compact={compact}
+          pinned={pinned(publicRooms)}
+        >
+          <ul className={styles.items}>
+            {publicRooms.map((room) => (
+              <RoomItem key={room.id} room={room} />
+            ))}
+          </ul>
+        </Group>
+        <Group
+          title="Private Rooms"
+          count={privateRooms.length}
+          empty={needle ? 'No matching rooms.' : 'No private rooms yet.'}
+          compact={compact}
+          pinned={pinned(privateRooms)}
+        >
+          <ul className={styles.items}>
+            {privateRooms.map((room) => (
+              <RoomItem key={room.id} room={room} />
+            ))}
+          </ul>
+        </Group>
+        {invitations.length > 0 ? (
+          <NavLink to="/rooms/private" className={styles.sidebarLink}>
+            Invitations ({invitations.length})
+          </NavLink>
+        ) : null}
         <h2 className={styles.sectionTitle}>Contacts</h2>
-        <Group title="Friends" empty="No contacts yet." />
+        <Group title="Friends" count={visibleFriends.length} empty={needle ? 'No matching contacts.' : 'No contacts yet.'}>
+          <ul className={styles.items}>
+            {visibleFriends.map((friend) => (
+              <li key={friend.userId}>
+                <NavLink
+                  to={`/direct/${friend.userId}`}
+                  className={({ isActive }) =>
+                    `${styles.item} ${isActive || directMatch?.params.userId === friend.userId ? styles.itemActive : ''}`
+                  }
+                  title={friend.username}
+                >
+                  <PresenceBadge status={statusOf(friend.userId)} compact />
+                  <span className="truncate">{friend.username}</span>
+                </NavLink>
+              </li>
+            ))}
+          </ul>
+        </Group>
+        <NavLink to="/contacts" className={styles.sidebarLink}>
+          {incoming.length > 0 ? `Contacts and requests (${incoming.length} new)` : 'Contacts and requests'}
+        </NavLink>
       </div>
       {collapsed ? null : (
         <div className={styles.sidebarFooter}>
-          <Button disabled title="Not available yet">
-            Create room
-          </Button>
+          <Button onClick={() => setCreating(true)}>Create room</Button>
         </div>
       )}
+      {creating ? <CreateRoomDialog onClose={() => setCreating(false)} /> : null}
     </aside>
   );
 }

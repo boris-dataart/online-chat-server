@@ -9,6 +9,8 @@ interface ModalProps {
   footer?: ReactNode;
   /** While true (for example during a request) Esc and the close button do nothing. */
   busy?: boolean;
+  /** A wider dialog for tables (Manage Room). */
+  wide?: boolean;
 }
 
 const FOCUSABLE =
@@ -19,7 +21,7 @@ const FOCUSABLE =
  * Focus moves into the dialog, Tab stays inside it, Esc closes it, and focus returns to the opener.
  * The backdrop does not close it, so a half-filled destructive form is never lost by a stray click.
  */
-export function Modal({ title, onClose, children, footer, busy = false }: ModalProps) {
+export function Modal({ title, onClose, children, footer, busy = false, wide = false }: ModalProps) {
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -68,7 +70,7 @@ export function Modal({ title, onClose, children, footer, busy = false }: ModalP
 
   return createPortal(
     <div className={styles.backdrop}>
-      <div ref={dialogRef} className={styles.dialog} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
+      <div ref={dialogRef} className={`${styles.dialog} ${wide ? styles.dialogWide : ''}`} role="dialog" aria-modal="true" aria-labelledby={titleId} tabIndex={-1}>
         <div className={styles.dialogHeader}>
           <h2 id={titleId} className={`${styles.dialogTitle} truncate`}>
             {title}

@@ -201,6 +201,14 @@ internal sealed class InviteEndpoint(RoomsService service) : Endpoint<InviteRequ
             (await service.InviteAsync(User.RequireUserId(), req.Id, req.Username, req.UserId, ct)).ToHttpResult(_ => TypedResults.NoContent()));
 }
 
+internal sealed class RoomInvitationsEndpoint(RoomsService service) : Endpoint<RoomIdRequest>
+{
+    public override void Configure() => Get("/api/rooms/{id}/invitations");
+
+    public override async Task HandleAsync(RoomIdRequest req, CancellationToken ct)
+        => await Send.ResultAsync((await service.RoomInvitationsAsync(User.RequireUserId(), req.Id, ct)).ToHttpResult(v => TypedResults.Ok(v)));
+}
+
 internal sealed class MyInvitationsEndpoint(RoomsService service) : EndpointWithoutRequest<IReadOnlyList<InvitationView>>
 {
     public override void Configure() => Get("/api/rooms/invitations");
