@@ -114,7 +114,7 @@ Limits are checked on the server and never trusted from the client. Configuratio
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-90 | `docker compose up` in the repo root builds and runs the whole system **with no `.env` present**. | §7 | Every compose variable has a `${VAR:-default}` (Unit `INV90_*`); CI job `compose-smoke` starts the stack with no `.env` |
+| INV-90 | `docker compose up` in the repo root builds and runs the whole system **with no `.env` present**. | §7 | Every compose variable has a `${VAR:-default}`, and the default `postgres` service has no `ports:` key, so a host Postgres on 5432 cannot block it (Unit `INV90_*`; `docker-compose.db-port.yml` is the opt-in for psql/IDE); CI job `compose-smoke` starts the stack with no `.env` |
 
 ## Cross-module delivery (ADR-0015)
 

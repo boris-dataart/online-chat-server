@@ -1,0 +1,8 @@
+# Opt-in: publishes PostgreSQL on the host for local tools (psql, IDE).
+#   docker compose -f docker-compose.yml -f docker-compose.db-port.yml up
+# Not part of the default stack, so `docker compose up` never binds a host database port (INV-90).
+
+services:
+  postgres:
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
