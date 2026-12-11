@@ -87,8 +87,11 @@ export interface HubManager {
    */
   subscribe<K extends HubEventName>(event: K, handler: HubEventHandler<K>): () => void;
   /**
-   * Calls `listener` whenever the hub (re)connects. Pushes sent while the tab was disconnected are
-   * lost, so features refetch their lists here. Returns the unsubscribe function.
+   * Calls `listener` whenever the hub (re)connects, once the server has processed the re-joins of the tab's
+   * conversations (a refused join counts as processed). Pushes sent while the tab was disconnected are lost, so features
+   * refetch here, and a refetch made now cannot miss a message that a push would not bring either. A round whose
+   * connection was stopped, replaced or dropped again before the joins settled calls nobody: the next one will.
+   * Returns the unsubscribe function.
    */
   onConnected(listener: () => void): () => void;
   /**
@@ -158,14 +161,22 @@ export function createHubManager({
     );
   }
 
-  function rejoinConversations(current: HubConnectionLike) {
-    for (const id of [...joined]) invokeJoin(current, id);
+  function rejoinConversations(current: HubConnectionLike): Promise<void> {
+    // `invokeJoin` never rejects: a refused join is handled inside it.
+    return Promise.all([...joined].map((id) => invokeJoin(current, id))).then(() => undefined);
   }
 
-  /** Runs after the first connect and after every automatic reconnect. */
-  function afterConnected(current: HubConnectionLike) {
+  /**
+   * Runs after the first connect and after every automatic reconnect. The listeners refetch what pushes may have
+   * missed, so they run only once the server has the tab back in its conversations' groups: a catch-up read made
+   * before that could miss a message committed after the read and before the join, which no push would bring
+   * either (INV-03, spec §3.2). A refused join still lets them run, so the catch-up's 404 closes the view (INV-68).
+   * A connection that was stopped, replaced or dropped again meanwhile tells nobody; its next connect will.
+   */
+  async function afterConnected(current: HubConnectionLike) {
     flushActivity(current);
-    rejoinConversations(current);
+    await rejoinConversations(current);
+    if (!active || connection !== current || current.state !== HubConnectionState.Connected) return;
     for (const listener of [...connectedListeners]) listener();
   }
 
@@ -206,13 +217,15 @@ export function createHubManager({
   async function connect(current: HubConnectionLike) {
     try {
       await current.start();
-      if (active && connection === current) setStatus('connected');
-      afterConnected(current);
     } catch {
       if (!active || connection !== current) return;
       setStatus('reconnecting');
       if (await checkSessionOrStop()) scheduleRetry(current);
+      return;
     }
+
+    if (active && connection === current) setStatus('connected');
+    await afterConnected(current);
   }
 
   async function start() {
@@ -231,7 +244,7 @@ export function createHubManager({
     });
     current.onreconnected(() => {
       if (active && connection === current) setStatus('connected');
-      afterConnected(current);
+      void afterConnected(current);
     });
     current.onclose(() => {
       if (!active || connection !== current) return;

@@ -275,7 +275,10 @@ export function createFakeHub(): FakeHub {
     emit(event, payload) {
       for (const handler of [...(handlers.get(event) ?? [])]) handler(payload as never);
     },
+    /** A drop and a reconnect: the status goes through `reconnecting`, then the connected listeners run. */
     reconnect() {
+      this.setStatus('reconnecting');
+      this.setStatus('connected');
       for (const listener of [...connected]) listener();
     },
   };
