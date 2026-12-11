@@ -452,6 +452,48 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV83_INV52_unread_lists_frozen_and_not_friend_dms_read_only_and_drops_a_left_room_with_a_marker()
+    {
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        await _w.SendAsync(alice, dm.Id, "before the ban");
+        await _w.BanUserAsync(alice, bob); // Frozen: still readable, so still unread (matches ConversationAccessQuery)
+        Assert.Equal(1, Assert.Single((await UnreadAsync(bob)).Conversations, c => c.ConversationId == dm.Id).Count);
+
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+        var first = await _w.SendAsync(owner, room.Id, "r1");
+        await _w.SendAsync(owner, room.Id, "r2");
+        using var mark = await member.Http.PutAsJsonAsync(new Uri($"/api/messaging/conversations/{room.Id}/read", UriKind.Relative), new { lastReadMessageId = first.Id }, TestContext.Current.CancellationToken);
+        Assert.Equal(1, Assert.Single((await UnreadAsync(member)).Conversations, c => c.ConversationId == room.Id).Count);
+
+        await _w.RemoveRoomMemberAsync(roomId, member); // the marker stays, the access is gone
+        Assert.DoesNotContain((await UnreadAsync(member)).Conversations, c => c.ConversationId == room.Id);
+    }
+
+    [Fact]
+    public async Task INV83_a_marker_below_the_cap_is_respected_in_a_room()
+    {
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+        MessageView? tenth = null;
+        for (var i = 1; i <= 105; i++)
+        {
+            var sent = await _w.SendAsync(owner, room.Id, $"m{i}");
+            tenth = i == 10 ? sent : tenth;
+        }
+
+        Assert.Equal(Limits.MaxUnreadCount, Assert.Single((await UnreadAsync(member)).Conversations, c => c.ConversationId == room.Id).Count);
+        using var mark = await member.Http.PutAsJsonAsync(new Uri($"/api/messaging/conversations/{room.Id}/read", UriKind.Relative), new { lastReadMessageId = tenth!.Id }, TestContext.Current.CancellationToken);
+        Assert.Equal(95, Assert.Single((await UnreadAsync(member)).Conversations, c => c.ConversationId == room.Id).Count);
+    }
+
+    [Fact]
     public async Task Read_marker_only_moves_forward_and_own_messages_are_never_unread()
     {
         var (alice, bob, dm) = await FriendsWithDmAsync();

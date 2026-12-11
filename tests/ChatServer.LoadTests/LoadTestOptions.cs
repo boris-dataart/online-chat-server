@@ -123,6 +123,7 @@ internal sealed record LoadTestOptions
         Require(Senders >= 1, "--senders must be at least 1.");
         Require(Flippers >= 1, "--flippers must be at least 1.");
         Require(WaveWatchers >= 1 && WaveWatchers < ConcurrentUsers, "--wave-watchers must be at least 1 and below --users.");
+        Require(ConcurrentUsers <= RoomParticipants, "--users cannot exceed --room-participants (PresenceWave puts every connected user in one room).");
         Require(PresenceRounds >= 1, "--presence-rounds must be at least 1.");
         Require(AfkThresholdSeconds >= 1, "--afk-threshold-seconds must be positive.");
 

@@ -74,7 +74,7 @@ internal sealed partial class PresenceSweeper(
         });
     }
 
-    /// <summary>Concurrent change fan-outs per tick (each holds one DB connection while it runs).</summary>
+    /// <summary>Concurrent change fan-outs per tick (each holds a few DB connections while it runs, one per observer source query).</summary>
     internal const int MaxFanOutParallelism = 8;
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Presence change of user {UserId} could not be published")]

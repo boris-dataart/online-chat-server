@@ -132,7 +132,7 @@ Limits are checked on the server and never trusted from the client. Configuratio
 Recorded so they are not mistaken for guarantees. Each needs its own change.
 
 - **Ephemeral events are not durable** (ADR-0015): `MessagePosted` is published in-process, so a crash between a message's commit and its attachment binding can leave a draft attachment unbound (see "Unsent uploads" below). `PresenceChanged` and `SessionRevoked` describe live state and are not replayed.
-- **A presence change whose publish fails is logged and not retried.** The sweeper isolates each change so one failure cannot drop the rest of the tick, but `PresenceChanged` is ephemeral (ADR-0015), so observers learn that user's status at their next snapshot.
+- **A presence change whose publish fails is logged and not retried.** The sweeper isolates each change so one failure cannot drop the rest of the tick, but `PresenceChanged` is ephemeral (ADR-0015), so observers see a stale status for that user until their next presence snapshot or that user's next change. A change taken from the tracker but not yet published when the host shuts down is dropped the same way.
 - **The outbox keeps processed rows.** Nothing deletes them yet, and a row parked as dead (`dead_at`) needs an operator.
 - **Sessions that expire naturally** are not pushed out of an open hub connection: expiry is checked when a connection is made, not while it stays open. Revocation (sign-out, revoke from the Sessions screen, account deletion) does close open connections.
 - **No rate limiting or lockout** on sign-in, password change, account delete or reset request.
