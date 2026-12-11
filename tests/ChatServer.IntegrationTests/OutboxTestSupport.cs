@@ -15,7 +15,13 @@ namespace ChatServer.IntegrationTests;
 internal sealed class ManualClock : TimeProvider
 {
     private readonly object _gate = new();
-    private DateTimeOffset _now = DateTimeOffset.UtcNow.AddTicks(-(DateTimeOffset.UtcNow.Ticks % TimeSpan.TicksPerMillisecond));
+    private DateTimeOffset _now = StartTime();
+
+    private static DateTimeOffset StartTime()
+    {
+        var now = DateTimeOffset.UtcNow; // read once: two reads would not cut to the same millisecond
+        return now.AddTicks(-(now.Ticks % TimeSpan.TicksPerMillisecond));
+    }
 
     public override DateTimeOffset GetUtcNow()
     {
