@@ -224,6 +224,8 @@
 }
 
 .sidebarCollapsed .sidebarHeader {
+  flex-direction: column;
+  gap: var(--space-1);
   justify-content: center;
   padding: var(--space-2) 0;
   border-bottom: none;
@@ -244,6 +246,11 @@
 
 .railButton:hover {
   background: var(--surface-hover);
+}
+
+/* The total unread on the collapsed rail, centred under the expand button (a "100+" badge fits the rail's width). */
+.railUnread {
+  display: flex;
 }
 
 .sidebarScroll {
