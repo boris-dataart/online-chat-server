@@ -1,4 +1,5 @@
 using ChatServer.Modules.Identity;
+using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Events;
 using Microsoft.AspNetCore.SignalR;
 
@@ -9,9 +10,9 @@ internal sealed class SessionTrackingHubFilter(HubSessionRegistry registry) : IH
 {
     public async Task OnConnectedAsync(HubLifetimeContext context, Func<HubLifetimeContext, Task> next)
     {
-        if (context.Context.User?.GetSessionId() is { } session)
+        if (context.Context.User is { } user && user.GetSessionId() is { } session && user.GetUserId() is { } owner)
         {
-            registry.Register(session.Value, context.Context.ConnectionId, context.Context.Abort);
+            registry.Register(session.Value, owner.Value, context.Context.ConnectionId, context.Context.Abort);
         }
 
         await next(context);
@@ -33,7 +34,7 @@ internal sealed class SessionTrackingHubFilter(HubSessionRegistry registry) : IH
     }
 }
 
-/// <summary>Closes the open connections of a session that Identity revoked (INV-24, INV-25).</summary>
+/// <summary>Closes the open connections of a session that Identity revoked or saw expire (INV-24, INV-25, ADR-0012).</summary>
 internal sealed class SessionRevokedHandler(HubSessionRegistry registry) : IIntegrationEventHandler<SessionRevoked>
 {
     public Task HandleAsync(SessionRevoked integrationEvent, CancellationToken cancellationToken)
@@ -48,6 +49,7 @@ internal static class SessionRevocationExtensions
     public static IServiceCollection AddSessionRevocation(this IServiceCollection services)
     {
         services.AddSingleton<HubSessionRegistry>();
+        services.AddSingleton<IOpenConnectionSessions>(sp => sp.GetRequiredService<HubSessionRegistry>());
         services.AddScoped<IIntegrationEventHandler<SessionRevoked>, SessionRevokedHandler>();
         services.Configure<HubOptions>(o => o.AddFilter<SessionTrackingHubFilter>()); // Program.cs calls AddSignalR once
         services.AddSingleton<SessionTrackingHubFilter>();

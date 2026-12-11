@@ -4,6 +4,7 @@ using ChatServer.Modules.Attachments.Infrastructure.Storage;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,11 +23,12 @@ public static class AttachmentsModule
         services.AddSingleton<IValidateOptions<AttachmentStorageOptions>, AttachmentStorageOptionsValidator>();
 
         services.AddModuleDbContext<AttachmentsDbContext>(ModuleSchemas.Attachments);
+        services.AddModuleInbox<AttachmentsDbContext>(configuration); // retention of its inbox markers (ADR-0023)
         services.AddSingleton<IAttachmentFileStore, LocalDiskAttachmentStore>();
         services.AddScoped<AttachmentAccessGuard>();
         services.AddScoped<UploadService>();
         services.AddScoped<IAttachmentCatalog, AttachmentCatalog>();
-        services.AddScoped<IIntegrationEventHandler<MessagePosted>, MessagePostedHandler>();
+        services.AddScoped<IIntegrationEventHandler<MessageAttachmentsClaimed>, MessageAttachmentsClaimedHandler>();
         services.AddScoped<IIntegrationEventHandler<ConversationDeleted>, ConversationDeletedHandler>();
         return services;
     }

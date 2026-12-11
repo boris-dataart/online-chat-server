@@ -173,6 +173,25 @@ describe('hub manager', () => {
     expect(manager.connection).toBeNull();
   });
 
+  it('INV24_a_connection_closed_because_its_session_expired_ends_idle_with_no_reconnect_loop', async () => {
+    const connection = new FakeConnection();
+    const { timers, pending, runAll } = manualTimers();
+    const verifySession = vi.fn(async () => false); // GET /me answers 401: the session expired
+    const manager = createHubManager({ createConnection: () => connection, verifySession, timers });
+    await manager.start();
+
+    connection.closes(); // the server aborted it at the session's expiry; the built-in reconnect gives up on the 401
+    await flush();
+
+    expect(verifySession).toHaveBeenCalledTimes(1);
+    expect(manager.status).toBe('idle');
+    expect(pending).toHaveLength(0);
+    runAll();
+    await flush();
+    expect(connection.start).toHaveBeenCalledTimes(1); // never tried again
+    expect(manager.connection).toBeNull();
+  });
+
   it('retries after the built-in reconnect gives up while the session is still valid', async () => {
     const connection = new FakeConnection();
     const { timers, pending, runAll } = manualTimers();

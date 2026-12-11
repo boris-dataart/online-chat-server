@@ -21,6 +21,7 @@ public sealed class CompositionTests(ChatServerFixture fx)
         [typeof(IPresenceTracker)] = "ChatServer.Modules.Presence.Domain.PresenceTracker",
         [typeof(IRealtimeNotifier)] = "ChatServer.Host.Realtime.HubRealtimeNotifier",
         [typeof(IIntegrationEventPublisher)] = "ChatServer.Host.Infrastructure.InProcessIntegrationEventPublisher",
+        [typeof(IOpenConnectionSessions)] = "ChatServer.Host.Realtime.HubSessionRegistry",
     };
 
     private static readonly Dictionary<Type, string[]> Handlers = new()
@@ -44,7 +45,7 @@ public sealed class CompositionTests(ChatServerFixture fx)
             "ChatServer.Modules.Attachments.Application.ConversationDeletedHandler",
             "ChatServer.Modules.Messaging.Application.ConversationDeletedFeedCloser",
         ],
-        [typeof(MessagePosted)] = ["ChatServer.Modules.Attachments.Application.MessagePostedHandler"],
+        [typeof(MessageAttachmentsClaimed)] = ["ChatServer.Modules.Attachments.Application.MessageAttachmentsClaimedHandler"],
         [typeof(MessageDeleted)] = [],
         [typeof(PresenceChanged)] = ["ChatServer.Modules.Presence.Application.PresenceChangedHandler"],
     };

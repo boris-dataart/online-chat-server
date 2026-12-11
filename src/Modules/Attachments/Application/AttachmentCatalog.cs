@@ -1,25 +1,43 @@
 using ChatServer.Modules.Attachments.Domain;
 using ChatServer.Modules.Attachments.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
-using ChatServer.Shared.Events;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
 
 namespace ChatServer.Modules.Attachments.Application;
 
-/// <summary>Read-only projection for Messaging (ADR-0013). Never exposes storage keys (INV-50).</summary>
-internal sealed class AttachmentCatalog(AttachmentsDbContext db) : IAttachmentCatalog
+/// <summary>Projection and claim step for Messaging (ADR-0013, ADR-0024). Never exposes storage keys (INV-50).</summary>
+internal sealed class AttachmentCatalog(AttachmentsDbContext db, TimeProvider clock) : IAttachmentCatalog
 {
-    public async Task<IReadOnlyList<AttachmentInfo>> GetUnboundAsync(
-        ConversationId conversationId, UserId uploaderId, IReadOnlyCollection<AttachmentId> ids, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<AttachmentInfo>> ClaimAsync(
+        ConversationId conversationId, UserId uploaderId, IReadOnlyCollection<AttachmentId> ids, Guid claimToken, CancellationToken cancellationToken)
     {
         var raw = ids.Select(i => i.Value).ToArray();
+        var conversation = conversationId.Value;
+        var uploader = uploaderId.Value;
+        var now = clock.GetUtcNow();
+        var until = now + AttachmentClaim.Lifetime;
+
+        // One UPDATE decides the race: a second claimer waits on the row lock, then re-reads the row and no longer qualifies.
+        await db.Attachments
+            .Where(a => raw.Contains(a.Id) && a.ConversationId == conversation && a.UploaderId == uploader && a.MessageId == null
+                        && (a.ClaimToken == null || a.ClaimToken == claimToken || a.ClaimExpiresAt <= now))
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(a => a.ClaimToken, claimToken).SetProperty(a => a.ClaimExpiresAt, until),
+                cancellationToken);
+
         var rows = await db.Attachments.AsNoTracking()
-            .Where(a => raw.Contains(a.Id) && a.ConversationId == conversationId.Value
-                        && a.UploaderId == uploaderId.Value && a.MessageId == null)
+            .Where(a => raw.Contains(a.Id) && a.ClaimToken == claimToken && a.MessageId == null)
             .ToListAsync(cancellationToken);
         return [.. rows.Select(ToInfo)];
     }
+
+    public async Task ReleaseAsync(Guid claimToken, CancellationToken cancellationToken)
+        => await db.Attachments
+            .Where(a => a.ClaimToken == claimToken && a.MessageId == null)
+            .ExecuteUpdateAsync(
+                s => s.SetProperty(a => a.ClaimToken, (Guid?)null).SetProperty(a => a.ClaimExpiresAt, (DateTimeOffset?)null),
+                cancellationToken);
 
     public async Task<IReadOnlyList<AttachmentInfo>> GetForMessagesAsync(
         ConversationId conversationId, IReadOnlyCollection<MessageId> messageIds, CancellationToken cancellationToken)
@@ -44,22 +62,3 @@ internal sealed class AttachmentCatalog(AttachmentsDbContext db) : IAttachmentCa
         a.Comment);
 }
 
-/// <summary>Binds uploaded files to the message that carries them. Idempotent, as the outbox will redeliver (ADR-0006).</summary>
-internal sealed class MessagePostedHandler(AttachmentsDbContext db) : IIntegrationEventHandler<MessagePosted>
-{
-    public async Task HandleAsync(MessagePosted integrationEvent, CancellationToken cancellationToken)
-    {
-        if (integrationEvent.AttachmentIds.Count == 0)
-        {
-            return;
-        }
-
-        var ids = integrationEvent.AttachmentIds.Select(i => i.Value).ToArray();
-        var conversationId = integrationEvent.ConversationId.Value;
-        var authorId = integrationEvent.AuthorId.Value;
-        long? messageId = integrationEvent.MessageId.Value;
-        await db.Attachments
-            .Where(a => ids.Contains(a.Id) && a.ConversationId == conversationId && a.UploaderId == authorId && a.MessageId == null)
-            .ExecuteUpdateAsync(s => s.SetProperty(a => a.MessageId, messageId), cancellationToken);
-    }
-}

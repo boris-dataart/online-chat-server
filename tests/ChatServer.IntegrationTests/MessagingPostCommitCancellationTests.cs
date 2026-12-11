@@ -21,10 +21,11 @@ public sealed class MessagingPostCommitCancellationTests(ChatServerFixture fx)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task INV83_send_cancelled_after_commit_still_binds_attachments_or_rolls_back()
+    public async Task INV83_send_cancelled_after_commit_still_binds_attachments()
     {
         using var cts = new CancellationTokenSource();
-        using var factory = CancelAt(cts, publishing: typeof(MessagePosted), pushing: null);
+        // The binding is a durable event delivered after the commit (ADR-0024); the first step the client can still cancel is the push.
+        using var factory = CancelAt(cts, publishing: null, pushing: "MessagePosted");
         var (alice, _, dm) = await FriendsWithDmAsync(factory);
         var file = await UploadAsync(alice, dm.Id, [1, 2, 3]);
 
@@ -40,7 +41,7 @@ public sealed class MessagingPostCommitCancellationTests(ChatServerFixture fx)
     public async Task INV03_send_cancelled_after_commit_still_pushes()
     {
         using var cts = new CancellationTokenSource();
-        using var factory = CancelAt(cts, publishing: typeof(MessagePosted), pushing: null);
+        using var factory = CancelAt(cts, publishing: null, pushing: "MessagePosted");
         var (alice, bob, dm) = await FriendsWithDmAsync(factory);
         await using var connection = new World(fx, factory).Connect(bob);
         var posted = Subscribe.To(connection, "MessagePosted");
