@@ -11,8 +11,8 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-chat}
       POSTGRES_USER: ${POSTGRES_USER:-chat}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-chat}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+    # No host port by default: a developer's own Postgres on 5432 would make `docker compose up` fail (INV-90).
+    # For psql or an IDE, add docker-compose.db-port.yml (see .env.example).
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:

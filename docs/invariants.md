@@ -14,7 +14,7 @@ and where it is enforced. Details the spec leaves open are written into spec §8
 |---|---|---|---|
 | INV-01 | Supports **300** simultaneously connected users on a single instance. | §1, §3.1 | Load `ConnectStorm` (Unit `INV01_*` for the harness) |
 | INV-02 | A room holds **≤ 1,000** participants. Users may join unlimited rooms. Sizing basis: about 20 rooms and 50 contacts per user. | §3.1 | `Limits.MaxRoomParticipants`; `RoomPolicy.CanJoin` + room row lock in `RoomsService.JoinAsync` (Unit `INV02_*`, Int `INV02_*`); Load `RoomFanout` |
-| INV-03 | A sent message reaches connected recipients within **3 s** (p95). | §3.2 | `MessageService.SendAsync` persists, then pushes to `conversation:{id}` (Int `INV03_*`, single recipient, not p95); Load `RoomFanout` |
+| INV-03 | A sent message reaches connected recipients within **3 s** (p95). | §3.2 | `MessageService.SendAsync` persists, then pushes to `conversation:{id}`; the post-commit steps of send, edit and delete use a bounded internal token, never the request token, so a client disconnect cannot skip the push (Int `INV03_*`, single recipient, not p95); Load `RoomFanout` |
 | INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); one wire spelling `online`/`afk`/`offline` via `PresenceStatusNames.ToWireName` for the push, the snapshot (via `PresenceUpdate.Name`) and the friends list (Unit/Int `INV04_*`); `PresenceChangedHandler` (Unit/Int `INV04_*`); Load `PresenceFlip`. Observers come from `IPresenceObserverSource` in Social and Rooms (Int `PresenceObserverSourceTests`) |
 | INV-05 | Rooms with **≥ 10,000** messages stay usable. History is read with keyset paging on `(conversation_id, id DESC)`, never `OFFSET`. | §3.2, §3.3 | DB index on `messaging.messages`; `MessageService.HistoryAsync` (Int `INV05_*`); Load `HistoryScroll` |
 
@@ -107,14 +107,14 @@ Limits are checked on the server and never trusted from the client. Configuratio
 | INV-80 | Messages are persisted and shown in chronological order. The `bigint` identity is the ordering key. | §2.5.6 | DB identity + index (Int `INV80_*`) |
 | INV-81 | Edited messages carry an "edited" indicator (`edited_at` is set). Only the author may edit. | §2.5.4 | `Message.Edit` (Unit/Int `INV81_*`) |
 | INV-82 | A message may be deleted by its author, or by room admins in room chats only. DMs have no admins. | §2.5.5 | `MessagePolicy.AuthorizeDelete` (Unit `INV82_*`, Int `INV82_*`) |
-| INV-83 | Messages to offline users are persisted and delivered the next time they open the app. They count as unread, including in rooms the user never opened. | §2.5.6, §2.7.1, §5 | `MessageService.SendAsync` saves, then pushes; `UnreadAsync` lists DMs, read-marker conversations and the conversations of `IRoomAccessQuery.GetRoomsOfAsync` (Int `INV83_*`) |
+| INV-83 | Messages to offline users are persisted and delivered the next time they open the app. They count as unread, including in rooms the user never opened. | §2.5.6, §2.7.1, §5 | `MessageService.SendAsync` saves, then binds attachments and pushes with a bounded internal token (a client disconnect after the commit cannot leave an empty attachment-only message; a failed binding deletes the message); `UnreadAsync` lists DMs, read-marker conversations and the conversations of `IRoomAccessQuery.GetRoomsOfAsync` (Int `INV83_*`) |
 | INV-84 | A reply references a message in the same conversation. If that message is deleted, the reply keeps its text and loses the quote. | §2.5.3 | DB FK `reply_to_id ON DELETE SET NULL`; same-conversation check in `MessageService.SendAsync` (Int `INV84_*`) |
 
 ## Deployment (spec §7)
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-90 | `docker compose up` in the repo root builds and runs the whole system **with no `.env` present**. | §7 | Every compose variable has a `${VAR:-default}` (Unit `INV90_*`); CI job `compose-smoke` starts the stack with no `.env` |
+| INV-90 | `docker compose up` in the repo root builds and runs the whole system **with no `.env` present**. | §7 | Every compose variable has a `${VAR:-default}`, and the default `postgres` service has no `ports:` key, so a host Postgres on 5432 cannot block it (Unit `INV90_*`; `docker-compose.db-port.yml` is the opt-in for psql/IDE); CI job `compose-smoke` starts the stack with no `.env` |
 
 ## Cross-module delivery (ADR-0015)
 
