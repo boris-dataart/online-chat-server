@@ -5,8 +5,11 @@
 # Probes: reset email via Mailpit, Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101
 # from the web client's Origin and 403 from another,
 # custom header on non-JSON POSTs), six schemas.
+# The run uses its own compose project (`chat-smoke`), so its teardown (`down --volumes`) can never delete the volumes of the
+# developer's `online-chat` stack (database, uploads). The host ports are shared, so the dev stack must be stopped first.
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+export COMPOSE_PROJECT_NAME=chat-smoke
 
 moved_env=0
 cleanup() {
@@ -25,6 +28,10 @@ fail() { echo "FAIL  $*" >&2; exit 1; }
 ok() { echo "ok    $*"; }
 
 docker info >/dev/null 2>&1 || fail "Docker is not running; INV-90 NOT verified"
+
+if [ -n "$(COMPOSE_PROJECT_NAME=online-chat docker compose ps --quiet 2>/dev/null)" ]; then
+  fail "the dev stack (project online-chat) is running and holds ports 8080, 8081 and 8025; run 'docker compose stop' first (its data is kept)"
+fi
 
 if [ -e .env ]; then
   mv .env .env.smoke-backup
