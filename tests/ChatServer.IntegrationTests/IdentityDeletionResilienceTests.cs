@@ -95,7 +95,7 @@ public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
 
         // The decorator cancels the request token the moment the first event is published, i.e. after the commit.
         using var factory = fx.Factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
-            s.AddScoped<IIntegrationEventPublisher>(sp => new CancellingPublisher(new ChatServer.Host.Infrastructure.InProcessIntegrationEventPublisher(sp), cts))));
+            s.AddScoped<IIntegrationEventPublisher>(sp => new CancellingPublisher(new ChatServer.Host.Infrastructure.InProcessIntegrationEventPublisher(sp, sp.GetRequiredService<TimeProvider>()), cts))));
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var accounts = scope.ServiceProvider.GetRequiredService<ChatServer.Modules.Identity.Application.AccountService>();

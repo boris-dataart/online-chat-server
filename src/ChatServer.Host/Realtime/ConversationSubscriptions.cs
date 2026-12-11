@@ -44,6 +44,16 @@ internal sealed class ConversationSubscriptions
         }
     }
 
+    public IReadOnlyList<string> ConnectionsIn(ConversationId conversation)
+    {
+        lock (_gate)
+        {
+            return [.. _byConnection
+                .Where(kv => kv.Value.Conversations.Contains(conversation))
+                .Select(kv => kv.Key)];
+        }
+    }
+
     public IReadOnlyList<string> ConnectionsOf(UserId user, ConversationId conversation)
     {
         lock (_gate)

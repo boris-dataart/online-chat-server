@@ -103,9 +103,7 @@ These are enforced by `tests/ChatServer.ArchTests` and `IntegrationTests/SchemaI
 **Phase 1 (done):** solution scaffold, schemas and baseline tables, contracts, hub and session-auth skeleton, presence aggregation, fail-closed and DB-before-disk primitives, guard-rail tests, compose.
 
 **Phase 2:**
-- Feature endpoints: registration and sign-in, rooms, messages, uploads and downloads, contacts.
-- Transactional outbox.
-- Presence fan-out.
-- Runnable load scenarios.
+- Done: feature endpoints (registration and sign-in, rooms, messages, uploads and downloads, contacts) and presence fan-out.
+- Open: transactional outbox, runnable load scenarios (they still report `Skipped`).
 
 **Out of scope until the core is complete:** the web UI and Jabber/XMPP (ADR-0010).

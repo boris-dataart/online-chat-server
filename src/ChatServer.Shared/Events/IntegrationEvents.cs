@@ -14,7 +14,11 @@ public abstract record IntegrationEvent : IIntegrationEvent
 {
     public Guid EventId { get; init; } = Guid.CreateVersion7();
 
-    public DateTimeOffset OccurredAt { get; init; } = DateTimeOffset.UtcNow;
+    /// <summary>
+    /// Stamped by the publisher from the injected <see cref="TimeProvider"/> when left at its default,
+    /// so tests control it (CLAUDE.md conventions).
+    /// </summary>
+    public DateTimeOffset OccurredAt { get; init; }
 }
 
 /// <summary>Identity: account removed (INV-25). Rooms deletes owned rooms and memberships; Social drops relations.</summary>
@@ -29,7 +33,10 @@ public sealed record ConversationDeleted(ConversationId ConversationId) : Integr
 /// <summary>Rooms: a member left, was removed (= banned, INV-65) or the room was deleted. Hub drops the group subscription.</summary>
 public sealed record RoomMemberRemoved(RoomId RoomId, UserId UserId, UserId? RemovedBy, bool Banned) : IntegrationEvent;
 
-/// <summary>Social: user-to-user ban (INV-41). Messaging freezes the DM conversation.</summary>
+/// <summary>
+/// Social: user-to-user ban (INV-41). The DM freeze is a live check in <c>IDirectChatPolicy</c>;
+/// Messaging handles this only to tell both participants the conversation changed.
+/// </summary>
 public sealed record UserBanned(UserId BannedBy, UserId BannedUser) : IntegrationEvent;
 
 /// <summary>Social: friendship ended by removal or ban.</summary>
@@ -45,7 +52,7 @@ public sealed record MessagePosted(
     UserId AuthorId,
     IReadOnlyList<AttachmentId> AttachmentIds) : IntegrationEvent;
 
-/// <summary>Messaging: a message was hard-deleted (A-3). Its attachments stay stored (A-5).</summary>
+/// <summary>Messaging: a message was hard-deleted (A-3). Its attachments stay stored (A-5). No consumer yet.</summary>
 public sealed record MessageDeleted(ConversationId ConversationId, MessageId MessageId, UserId DeletedBy) : IntegrationEvent;
 
 /// <summary>Presence: a user's aggregated status changed (INV-04).</summary>

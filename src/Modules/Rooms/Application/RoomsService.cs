@@ -34,7 +34,6 @@ internal sealed class RoomsService(
     IIntegrationEventPublisher events,
     TimeProvider clock)
 {
-    private const string DeletedUserName = "Deleted user";
     private const int DefaultPageSize = 50;
     private const int MaxPageSize = 100;
 
@@ -478,22 +477,14 @@ internal sealed class RoomsService(
     private static Error NameTaken => new ConflictError("rooms.name_taken", "A room with this name already exists.");
 
     private static string NameOf(IReadOnlyDictionary<UserId, UserSummary> names, Guid id)
-        => names.TryGetValue(new UserId(id), out var u) ? u.Username : DeletedUserName;
+        => names.TryGetValue(new UserId(id), out var u) ? u.Username : UserSummary.DeletedUserName;
 
     private static RoomView ToView(Room r, int count, RoomRole role)
         => new(r.Id, r.Name, r.Description, r.Visibility.ToString(), r.OwnerId, count, role.ToString(), r.CreatedAt);
 
-    /// <summary>Current role; a ban outranks a stale membership row (INV-66).</summary>
-    private async Task<RoomRole> RoleOfAsync(Guid roomId, Guid userId, CancellationToken ct)
-    {
-        if (await db.Bans.AnyAsync(b => b.RoomId == roomId && b.UserId == userId, ct))
-        {
-            return RoomRole.None;
-        }
-
-        return await db.Members.AsNoTracking().Where(m => m.RoomId == roomId && m.UserId == userId)
-            .Select(m => m.Role).SingleOrDefaultAsync(ct);
-    }
+    /// <summary>Current role; a ban outranks a stale membership row (INV-66). Same rule as <see cref="RoomAccessQuery"/>.</summary>
+    private Task<RoomRole> RoleOfAsync(Guid roomId, Guid userId, CancellationToken ct)
+        => db.CurrentRoleAsync(roomId, userId, ct);
 
     private async Task<Room?> LockRoomAsync(Guid roomId, CancellationToken ct)
         => (await db.Rooms.FromSql($"SELECT * FROM rooms.rooms WHERE id = {roomId} FOR UPDATE").AsNoTracking().ToListAsync(ct)).SingleOrDefault();

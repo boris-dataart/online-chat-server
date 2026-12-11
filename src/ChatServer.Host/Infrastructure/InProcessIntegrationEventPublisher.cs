@@ -7,11 +7,17 @@ namespace ChatServer.Host.Infrastructure;
 /// and runs them in order. All handlers run even if one fails; failures are rethrown together.
 /// Phase 2 replaces this with a per-module transactional outbox (ADR-0006).
 /// </summary>
-internal sealed class InProcessIntegrationEventPublisher(IServiceProvider services) : IIntegrationEventPublisher
+internal sealed class InProcessIntegrationEventPublisher(IServiceProvider services, TimeProvider clock) : IIntegrationEventPublisher
 {
     public async Task PublishAsync<TEvent>(TEvent integrationEvent, CancellationToken cancellationToken)
         where TEvent : IIntegrationEvent
     {
+        if (integrationEvent is IntegrationEvent { OccurredAt: var at } unstamped && at == default)
+        {
+            // `with` clones the runtime type, so the cast back to TEvent is safe.
+            integrationEvent = (TEvent)(object)(unstamped with { OccurredAt = clock.GetUtcNow() });
+        }
+
         List<Exception>? failures = null;
         foreach (var handler in services.GetServices<IIntegrationEventHandler<TEvent>>())
         {

@@ -423,16 +423,8 @@ internal sealed partial class MessageService(
             return [];
         }
 
-        var authorIds = messages.Select(m => new UserId(m.AuthorId)).Distinct().ToList();
-        var names = new Dictionary<UserId, UserSummary>();
-        foreach (var id in authorIds)
-        {
-            if (await users.FindByIdAsync(id, ct) is { } found)
-            {
-                names[id] = found;
-            }
-        }
-
+        // One batch per page; a deleted author is simply absent and renders as the tombstone (A-1).
+        var names = await users.FindManyAsync([.. messages.Select(m => new UserId(m.AuthorId)).Distinct()], ct);
 
         var replyIds = messages.Where(m => m.ReplyToId is not null).Select(m => m.ReplyToId!.Value).Distinct().ToList();
         var replies = replyIds.Count == 0

@@ -62,7 +62,7 @@ jobs:
       - name: Load-test harness plan (dry run)
         run: dotnet run --project tests/ChatServer.LoadTests --no-build --configuration Release -- --dry-run
 
-  # The spec requires `docker compose up` from the repo root to work with no .env.
+  # INV-90: the spec requires `docker compose up` from the repo root to work with no .env.
   compose-smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -71,8 +71,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Start the stack (no .env present)
-        run: docker compose up --build --detach --wait --wait-timeout 180
+      - name: INV-90 start the stack with no .env present
+        run: |
+          test ! -e .env
+          docker compose up --build --detach --wait --wait-timeout 180
 
       - name: Readiness probe and schema check
         run: |

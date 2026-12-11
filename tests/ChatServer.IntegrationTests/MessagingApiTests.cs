@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ChatServer.Host.Realtime;
 using ChatServer.Shared.Events;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -503,6 +504,30 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
         using var send = await _w.SendRawAsync(member, room.Id, "hello?");
         Assert.Equal(HttpStatusCode.NotFound, history.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, send.StatusCode);
+    }
+
+    [Fact]
+    public async Task INV70_INV68_deleting_a_room_tells_open_tabs_and_drops_them_from_the_conversation_group()
+    {
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+
+        await using var connection = _w.Connect(member);
+        var deleted = Subscribe.To(connection, "ConversationDeleted");
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+        await connection.InvokeAsync("JoinConversation", room.Id, TestContext.Current.CancellationToken);
+        var subscriptions = fx.Factory.Services.GetRequiredService<ConversationSubscriptions>();
+        Assert.NotEmpty(subscriptions.ConnectionsIn(new ConversationId(room.Id)));
+
+        using var response = await owner.Http.DeleteAsync(new Uri($"/api/rooms/{roomId}", UriKind.Relative), TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var payload = await World.NextAsync(deleted, Limits.MessageDeliveryBudget);
+        Assert.Equal(room.Id, payload.GetProperty("conversationId").GetGuid());
+        Assert.Empty(subscriptions.ConnectionsIn(new ConversationId(room.Id)));
     }
 
     [Fact]

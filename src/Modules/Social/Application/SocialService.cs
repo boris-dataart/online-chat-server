@@ -29,8 +29,6 @@ internal sealed class SocialService(
     IIntegrationEventPublisher events,
     TimeProvider clock)
 {
-    private const string DeletedUserName = "Deleted user";
-
     private static Error UserNotFound => new NotFoundError("social.user_not_found", "User not found.");
 
     private static Error RequestNotFound => new NotFoundError("social.request_not_found", "Friend request not found.");
@@ -94,7 +92,7 @@ internal sealed class SocialService(
 
         var names = await users.FindManyAsync(
             rows.SelectMany(r => new[] { new UserId(r.FromUserId), new UserId(r.ToUserId) }).Distinct().ToArray(), ct);
-        string Name(Guid id) => names.TryGetValue(new UserId(id), out var u) ? u.Username : DeletedUserName;
+        string Name(Guid id) => names.TryGetValue(new UserId(id), out var u) ? u.Username : UserSummary.DeletedUserName;
 
         FriendRequestView View(FriendRequest r)
             => new(r.Id, r.FromUserId, Name(r.FromUserId), r.ToUserId, Name(r.ToUserId), r.Message, r.CreatedAt);
@@ -162,7 +160,7 @@ internal sealed class SocialService(
             .Select(f =>
             {
                 var other = new UserId(f.UserLowId == me.Value ? f.UserHighId : f.UserLowId);
-                var name = names.TryGetValue(other, out var u) ? u.Username : DeletedUserName;
+                var name = names.TryGetValue(other, out var u) ? u.Username : UserSummary.DeletedUserName;
                 return new FriendView(other.Value, name, presence.GetStatus(other).ToString(), f.CreatedAt);
             })
             .OrderBy(f => f.Username, StringComparer.OrdinalIgnoreCase)
@@ -258,7 +256,7 @@ internal sealed class SocialService(
         return rows
             .Select(b => new BanView(
                 b.BannedId,
-                names.TryGetValue(new UserId(b.BannedId), out var u) ? u.Username : DeletedUserName,
+                names.TryGetValue(new UserId(b.BannedId), out var u) ? u.Username : UserSummary.DeletedUserName,
                 b.CreatedAt))
             .ToList();
     }
