@@ -8,7 +8,7 @@ internal enum Outcome
     Skipped,
 }
 
-internal sealed record ScenarioResult(string Scenario, Outcome Outcome, string Detail, TimeSpan? P95 = null, TimeSpan? Budget = null);
+internal sealed record ScenarioResult(string Scenario, Outcome Outcome, string Detail, TimeSpan? P95 = null, TimeSpan? Budget = null, TimeSpan? P50 = null);
 
 internal interface IScenario
 {

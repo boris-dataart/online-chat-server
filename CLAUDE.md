@@ -141,6 +141,7 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
 **Phase 2:**
 - Done: feature endpoints (registration and sign-in, rooms, messages, uploads and downloads, contacts) and presence fan-out.
 - Done: per-module transactional outbox and consumer inbox (ADR-0015).
-- Open: runnable load scenarios (they still report `Skipped`).
+- Done: runnable load scenarios (`ConnectStorm`, `RoomFanout`, `PresenceFlip`, `HistoryScroll`) against a live stack; CI still runs only `--dry-run`.
+- Open: run the load scenarios in CI (needs the compose stack and about ten minutes).
 
 **Out of scope until the core is complete:** the web UI and Jabber/XMPP (ADR-0010).
