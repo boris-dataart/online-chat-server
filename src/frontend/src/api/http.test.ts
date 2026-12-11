@@ -31,6 +31,22 @@ describe('http client', () => {
     expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
   });
 
+  it('sends a multipart body as is, without a JSON Content-Type, so the browser adds the boundary', async () => {
+    const fetchMock = fakeFetch(new Response(null, { status: 204 }));
+    const http = createHttpClient(fetchMock);
+    const form = new FormData();
+    form.append('comment', 'hello');
+    form.append('file', new File(['x'], 'a.txt'));
+
+    await http.request('/api/attachments/conversations/c-1', { method: 'POST', form });
+
+    const init = lastInit(fetchMock);
+    expect(init.body).toBe(form);
+    expect(Object.keys(init.headers as Record<string, string>)).not.toContain('Content-Type');
+    const parts = [...(init.body as FormData).keys()];
+    expect(parts).toEqual(['comment', 'file']); // the server reads the comment before the file part
+  });
+
   it('parses a JSON body', async () => {
     const http = createHttpClient(fakeFetch(json(200, { userId: 'u1' })));
     await expect(http.request('/api/identity/me')).resolves.toEqual({ userId: 'u1' });

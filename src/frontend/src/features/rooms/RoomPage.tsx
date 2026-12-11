@@ -1,20 +1,18 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { useApi } from '../../api/client';
 import { ApiError, describeError } from '../../api/errors';
-import type { ConversationDto } from '../../api/messaging';
 import type { RoomView } from '../../api/rooms';
 import { useCurrentUser } from '../../auth/useAuth';
 import { useAutoRefresh } from '../../data/useAutoRefresh';
 import { useLoad } from '../../data/useLoad';
-import type { MessageDto } from '../../realtime/events';
-import { useHubEvent, useRealtime } from '../../realtime/RealtimeProvider';
+import { useHubEvent } from '../../realtime/RealtimeProvider';
 import { Composer } from '../../shell/Composer';
 import { MainPane } from '../../shell/PageHeader';
 import { Button } from '../../ui/Button';
 import { Notice } from '../../ui/Notice';
 import layout from '../../ui/layout.module.css';
-import { MessageList } from '../messages/MessageList';
+import { ChatView } from '../messages/ChatView';
 import { RoomInfoPanel } from './RoomInfoPanel';
 import { useRooms } from './RoomsProvider';
 import { useJoinRoom } from './useJoinRoom';
@@ -89,42 +87,28 @@ function JoinPrompt({ room, onJoined }: { room: RoomView; onJoined: () => void }
   );
 }
 
-interface Chat {
-  conversation: ConversationDto;
-  messages: MessageDto[];
-}
-
 function MemberRoom({ room, reloadRoom }: { room: RoomView; reloadRoom: () => void }) {
   const { rooms, messaging } = useApi();
   const me = useCurrentUser();
-  const hub = useRealtime();
   const { refresh: refreshRooms } = useRooms();
   const [deleted, setDeleted] = useState(false);
 
   const loadMembers = useCallback(() => rooms.members(room.id), [rooms, room.id]);
   const { state: membersState, reload: reloadMembers } = useLoad(loadMembers);
   useAutoRefresh(async () => reloadMembers(), { immediate: false });
-  const loadChat = useCallback(async (): Promise<Chat> => {
-    const conversation = await messaging.openRoomConversation(room.id);
-    const page = await messaging.messages(conversation.id);
-    return { conversation, messages: page.messages };
-  }, [messaging, room.id]);
-  const { state: chatState } = useLoad(loadChat);
+  const loadConversation = useCallback(() => messaging.openRoomConversation(room.id), [messaging, room.id]);
+  const { state: chatState } = useLoad(loadConversation);
 
-  const conversationId = chatState.status === 'ready' ? chatState.data.conversation.id : null;
-  useEffect(() => {
-    // Subscribing is what makes the server tell this tab when the room is deleted (INV-70).
-    if (!hub || conversationId === null) return;
-    hub.joinConversation(conversationId);
-    return () => hub.leaveConversation(conversationId);
-  }, [hub, conversationId]);
-
+  const conversationId = chatState.status === 'ready' ? chatState.data.id : null;
   useHubEvent('ConversationDeleted', (event) => {
     if (conversationId !== null && event.conversationId === conversationId) {
       setDeleted(true);
       void refreshRooms();
     }
   });
+
+  const members = useMemo(() => (membersState.status === 'ready' ? membersState.data : []), [membersState]);
+  const nameOf = useCallback((userId: string) => members.find((m) => m.userId === userId)?.username, [members]);
 
   function onChanged() {
     reloadRoom();
@@ -136,21 +120,36 @@ function MemberRoom({ room, reloadRoom }: { room: RoomView; reloadRoom: () => vo
 
   return (
     <>
-      <MainPane title={`# ${room.name}`} description={room.description} footer={<Composer reason="Message input is not available yet." />}>
-        {chatState.status === 'loading' ? <p className={layout.page}>Loading messages…</p> : null}
-        {chatState.status === 'error' ? (
-          <div className={layout.page}>
-            <Notice tone="error">{describeError(chatState.error)}</Notice>
-          </div>
-        ) : null}
-        {chatState.status === 'ready' ? <MessageList messages={chatState.data.messages} /> : null}
-      </MainPane>
-      <RoomInfoPanel
-        room={room}
-        members={membersState.status === 'ready' ? membersState.data : []}
-        myId={me.userId}
-        onChanged={onChanged}
-      />
+      {chatState.status === 'ready' ? (
+        <ChatView
+          key={chatState.data.id}
+          conversation={chatState.data}
+          title={`# ${room.name}`}
+          description={room.description}
+          myRole={room.myRole}
+          nameOf={nameOf}
+          readOnlyReason={chatState.data.access === 'readwrite' ? null : 'This room is read-only.'}
+          onStateMayHaveChanged={reloadRoom}
+          onAccessLost={() => {
+            reloadRoom();
+            void refreshRooms();
+          }}
+        />
+      ) : (
+        <MainPane
+          title={`# ${room.name}`}
+          description={room.description}
+          footer={<Composer reason={chatState.status === 'loading' ? 'Loading messages…' : 'Messages could not be loaded.'} />}
+        >
+          {chatState.status === 'loading' ? <p className={layout.page}>Loading messages…</p> : null}
+          {chatState.status === 'error' ? (
+            <div className={layout.page}>
+              <Notice tone="error">{describeError(chatState.error)}</Notice>
+            </div>
+          ) : null}
+        </MainPane>
+      )}
+      <RoomInfoPanel room={room} members={members} myId={me.userId} onChanged={onChanged} />
     </>
   );
 }

@@ -5,6 +5,8 @@ export type FetchLike = (input: string, init?: RequestInit) => Promise<Response>
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   body?: unknown;
+  /** A multipart body. Sent as is, with no JSON encoding and no Content-Type (the browser adds the boundary). */
+  form?: FormData;
   /**
    * Anonymous calls (sign-in, register, password reset) expect a 401 as an ordinary answer, so it
    * must not be reported as "the session ended".
@@ -27,11 +29,13 @@ export function createHttpClient(fetchImpl: FetchLike): HttpClient {
   const listeners = new Set<() => void>();
 
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { method = 'GET', body, anonymous = false, signal } = options;
+    const { method = 'GET', body, form, anonymous = false, signal } = options;
     const headers: Record<string, string> = { Accept: 'application/json' };
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (signal) init.signal = signal;
-    if (body !== undefined) {
+    if (form !== undefined) {
+      init.body = form;
+    } else if (body !== undefined) {
       headers['Content-Type'] = 'application/json';
       init.body = JSON.stringify(body);
     }

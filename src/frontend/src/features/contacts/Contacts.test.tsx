@@ -141,10 +141,10 @@ const history = [
 ];
 
 describe('Personal chat', () => {
-  it('opens a chat with a friend and lists the history (composer waits for the messaging slice)', async () => {
+  it('opens a chat with a friend and lists the history', async () => {
     const api = createFakeApi(alice);
     api.social.friends.mockResolvedValue([friend('u-bob', 'bob')]);
-    api.messaging.messages.mockResolvedValue({ messages: history, nextBefore: null });
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
     renderApp(api, '/direct/u-bob');
 
     expect(await screen.findByRole('heading', { name: 'bob' })).toBeInTheDocument();
@@ -157,14 +157,14 @@ describe('Personal chat', () => {
     const api = createFakeApi(alice);
     api.social.bans.mockResolvedValue([userBan('u-bob', 'bob')]);
     api.messaging.openDirect.mockResolvedValue(directChat('u-bob', 'readonly'));
-    api.messaging.messages.mockResolvedValue({ messages: history, nextBefore: null });
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
     renderApp(api, '/direct/u-bob');
 
     const banner = await screen.findByRole('status', { name: 'Chat state' });
     expect(banner).toHaveTextContent('You blocked bob.');
     expect(banner).toHaveTextContent('does not restore the friendship');
     // The history is still there (not deleted) ...
-    expect(screen.getByText('hello there')).toBeInTheDocument();
+    expect(await screen.findByText('hello there')).toBeInTheDocument();
     expect(screen.getByText('see you')).toBeInTheDocument();
     // ... but nothing can be written.
     const composer = screen.getByRole('textbox', { name: 'Message' });
@@ -176,12 +176,12 @@ describe('Personal chat', () => {
   it('INV42_a_chat_with_a_former_friend_is_read_only_without_blaming_anyone', async () => {
     const api = createFakeApi(alice);
     api.messaging.openDirect.mockResolvedValue(directChat('u-bob', 'readonly'));
-    api.messaging.messages.mockResolvedValue({ messages: history, nextBefore: null });
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
     renderApp(api, '/direct/u-bob');
 
     const banner = await screen.findByRole('status', { name: 'Chat state' });
     expect(banner).toHaveTextContent('you are no longer friends or one of you has blocked the other');
-    expect(screen.getByText('hello there')).toBeInTheDocument();
+    expect(await screen.findByText('hello there')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
   });
 
@@ -189,7 +189,7 @@ describe('Personal chat', () => {
     const hub = createFakeHub();
     const api = createFakeApi(alice);
     api.social.friends.mockResolvedValue([friend('u-bob', 'bob')]);
-    api.messaging.messages.mockResolvedValue({ messages: history, nextBefore: null });
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
     renderApp(api, '/direct/u-bob', hub);
     await screen.findByText('hello there');
     expect(screen.queryByRole('status', { name: 'Chat state' })).not.toBeInTheDocument();
@@ -206,7 +206,7 @@ describe('Personal chat', () => {
     const hub = createFakeHub();
     const api = createFakeApi(alice);
     api.social.friends.mockResolvedValue([friend('u-bob', 'bob')]);
-    api.messaging.messages.mockResolvedValue({ messages: history, nextBefore: null });
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
     renderApp(api, '/direct/u-bob', hub);
     await screen.findByText('hello there');
 

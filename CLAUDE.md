@@ -161,6 +161,7 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
 **Phase 3: web UI, in slices** (`src/frontend/`, ADR-0016):
 - Slice 1 (done): design tokens and the Appendix A shell; sign in, register, forgot and reset password; Sessions; change password and delete account; API and hub client wiring; `web` container.
 - Slice 2 (done): sidebar with accordion compaction, public catalog and Create Room, private rooms and invitations, contacts (friend requests, remove, user bans), read-only room and personal chat views with the frozen-chat state, the right-hand room panel and the five-tab Manage Room modal; data freshness per ADR-0017; `GET /api/rooms/{id}/invitations` (INV-69).
-- Next: Slice 3 messages, composer, attachments, unread counts and message deletion by admins.
+- Slice 3 (done): message timeline with grouping, day separators, windowing for 10,000+ messages and anchored scrolling; composer with reply, edit, UTF-8 byte limit, attachments from the file picker and paste (3 MB images, 20 MB files); delete by author or room admin; live pushes and catch-up after reconnects; unread badges and read markers; presence in the personal chat header; `GET /api/messaging/unread` items now carry `kind`, `roomId` and `otherUserId` (ADR-0018).
+- Next: Slice 4, to be scoped (candidates: an emoji picker, a push for room unread counts).
 
 **Out of scope until the core is complete:** Jabber/XMPP (ADR-0010).

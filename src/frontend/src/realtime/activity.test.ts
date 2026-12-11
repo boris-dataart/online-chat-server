@@ -155,6 +155,22 @@ describe('watchUserActivity', () => {
     expect(onActivity).toHaveBeenCalledTimes(3);
   });
 
+  it('INV31_a_tab_that_goes_to_the_background_reports_nothing_and_reports_when_it_comes_back', () => {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get');
+    const onActivity = vi.fn();
+    const stop = watchUserActivity(window, onActivity);
+
+    visibility.mockReturnValue('hidden');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(onActivity).not.toHaveBeenCalled(); // a hidden tab is not being used, so it may go AFK
+
+    visibility.mockReturnValue('visible');
+    document.dispatchEvent(new Event('visibilitychange'));
+    expect(onActivity).toHaveBeenCalledTimes(1);
+
+    stop();
+  });
+
   it('INV31_programmatic_focus_is_not_interaction', () => {
     const onActivity = vi.fn();
     const stop = watchUserActivity(window, onActivity);

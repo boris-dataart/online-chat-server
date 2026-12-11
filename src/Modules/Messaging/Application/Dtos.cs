@@ -24,7 +24,8 @@ internal sealed record MessageDto(
 
 internal sealed record HistoryDto(IReadOnlyList<MessageDto> Messages, long? NextBefore);
 
-internal sealed record UnreadItemDto(Guid ConversationId, int Count);
+/// <summary>One conversation with unread messages. <c>RoomId</c> is set for rooms, <c>OtherUserId</c> for direct chats, so a client can place the badge without opening the conversation.</summary>
+internal sealed record UnreadItemDto(Guid ConversationId, int Count, string Kind, Guid? RoomId, Guid? OtherUserId);
 
 internal sealed record UnreadDto(IReadOnlyList<UnreadItemDto> Conversations);
 

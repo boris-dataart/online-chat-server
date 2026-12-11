@@ -22,4 +22,5 @@ export const Limits = {
   MaxImageBytes: 3145728,
   MaxFileBytes: 20971520,
   MaxUnreadCount: 100,
+  DefaultHistoryPageSize: 50,
 } as const;

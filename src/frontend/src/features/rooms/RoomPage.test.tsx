@@ -20,7 +20,8 @@ describe('Room view', () => {
   it('INV24_the_room_view_keeps_its_content_when_a_background_refresh_fails', async () => {
     const api = memberRoom();
     renderApp(api, '/rooms/r-1');
-    expect(await screen.findByRole('heading', { name: '# engineering' })).toBeInTheDocument();
+    await screen.findByRole('list', { name: 'Messages' }); // the chat pane settles once the conversation is open
+    expect(screen.getByRole('heading', { name: '# engineering' })).toBeInTheDocument();
     await screen.findByText('Members (4)');
 
     api.rooms.get.mockRejectedValue(new ApiError(502));
@@ -47,9 +48,9 @@ describe('Room view', () => {
     await waitFor(() => expect(within(info).queryByText('bob')).not.toBeInTheDocument());
   });
 
-  it('shows the room header, info, members and the read-only history', async () => {
+  it('shows the room header, info, members, the history and an enabled composer', async () => {
     const api = memberRoom();
-    api.messaging.messages.mockResolvedValue({
+    api.messaging.history.mockResolvedValue({
       messages: [
         { id: 2, conversationId: 'c-r-1', authorId: 'u-bob', authorName: 'bob', text: 'second', createdAt: '2026-12-05T10:02:00Z', editedAt: null, replyTo: null, attachments: [] },
         { id: 1, conversationId: 'c-r-1', authorId: 'u-olga', authorName: 'olga', text: 'first', createdAt: '2026-12-05T10:01:00Z', editedAt: null, replyTo: null, attachments: [{ id: 'a-1', fileName: 'spec-v3.pdf', contentType: 'application/pdf', sizeBytes: 10, isImage: false, comment: null }] },
@@ -58,20 +59,20 @@ describe('Room view', () => {
     });
     renderApp(api, '/rooms/r-1');
 
-    expect(await screen.findByRole('heading', { name: '# engineering' })).toBeInTheDocument();
-    expect(screen.getByText('backend + frontend')).toBeInTheDocument();
     const log = within(await screen.findByRole('list', { name: 'Messages' })).getAllByRole('listitem');
+    expect(screen.getByRole('heading', { name: '# engineering' })).toBeInTheDocument();
+    expect(screen.getByText('backend + frontend')).toBeInTheDocument();
     expect(log.map((li) => li.textContent)).toEqual([
-      expect.stringContaining('olga: first'),
-      expect.stringContaining('bob: second'),
+      expect.stringMatching(/olga.*first.*spec-v3\.pdf/),
+      expect.stringMatching(/bob.*second/),
     ]);
-    expect(screen.getByText('Attachment: spec-v3.pdf')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'spec-v3.pdf' })).toHaveAttribute('href', '/api/attachments/a-1');
 
     const info = screen.getByRole('complementary', { name: 'Room info' });
     expect(within(info).getByText('Public room')).toBeInTheDocument();
     expect(await within(info).findByText('Members (4)')).toBeInTheDocument();
     expect(within(info).getByText(/Owner:/)).toHaveTextContent('Owner: olga');
-    expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   });
 
   it('INV63_the_owner_has_no_leave_action_only_a_hint', async () => {

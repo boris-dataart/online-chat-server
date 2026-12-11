@@ -6,6 +6,8 @@ import { PresenceBadge } from '../features/presence/PresenceBadge';
 import { useWatchedPresence } from '../features/presence/PresenceProvider';
 import { CreateRoomDialog } from '../features/rooms/CreateRoomDialog';
 import { useRooms } from '../features/rooms/RoomsProvider';
+import { UnreadBadge } from '../features/unread/UnreadBadge';
+import { useUnread } from '../features/unread/UnreadProvider';
 import { Button } from '../ui/Button';
 import styles from './shell.module.css';
 
@@ -75,6 +77,7 @@ function Group({ title, count, empty, compact = false, pinned, children }: Group
 }
 
 function RoomItem({ room }: { room: RoomView }) {
+  const unread = useUnread().countForRoom(room.id);
   return (
     <li>
       <NavLink
@@ -86,6 +89,7 @@ function RoomItem({ room }: { room: RoomView }) {
         {room.myRole === 'Owner' || room.myRole === 'Admin' ? (
           <span className={styles.itemMeta}>{room.myRole.toLowerCase()}</span>
         ) : null}
+        <UnreadBadge count={unread} />
       </NavLink>
     </li>
   );
@@ -102,6 +106,7 @@ export function Sidebar() {
   const contentId = useId();
   const { rooms, invitations } = useRooms();
   const { friends, incoming } = useContacts();
+  const unread = useUnread();
   const roomMatch = useMatch('/rooms/:roomId');
   const directMatch = useMatch('/direct/:userId');
   const activeRoomId = roomMatch && roomMatch.params.roomId !== 'private' ? roomMatch.params.roomId : undefined;
@@ -197,6 +202,7 @@ export function Sidebar() {
                 >
                   <PresenceBadge status={statusOf(friend.userId)} compact />
                   <span className="truncate">{friend.username}</span>
+                  <UnreadBadge count={unread.countForUser(friend.userId)} />
                 </NavLink>
               </li>
             ))}

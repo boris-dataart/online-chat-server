@@ -88,7 +88,8 @@ export interface HubManager {
    * Subscribes this tab to a conversation's pushes. Server groups die with the connection, so the
    * manager joins again after every reconnect until `leaveConversation`.
    */
-  joinConversation(conversationId: string): void;
+  /** Resolves once the server has processed the join (or at once when it will happen at the next connect). */
+  joinConversation(conversationId: string): Promise<void>;
   leaveConversation(conversationId: string): void;
   readonly connection: HubConnectionLike | null;
 }
@@ -125,15 +126,18 @@ export function createHubManager({
    * because the connection dropped keeps it, since the next connect joins again. A failure that belongs
    * to an older attempt (the id was left and joined again since) changes nothing.
    */
-  function invokeJoin(current: HubConnectionLike, id: string) {
+  function invokeJoin(current: HubConnectionLike, id: string): Promise<void> {
     const attempt = ++joinCounter;
     joinAttempts.set(id, attempt);
-    current.invoke(HubMethods.joinConversation, id).catch(() => {
-      if (joinAttempts.get(id) === attempt && current.state === HubConnectionState.Connected) {
-        joined.delete(id);
-        joinAttempts.delete(id);
-      }
-    });
+    return current.invoke(HubMethods.joinConversation, id).then(
+      () => undefined,
+      () => {
+        if (joinAttempts.get(id) === attempt && current.state === HubConnectionState.Connected) {
+          joined.delete(id);
+          joinAttempts.delete(id);
+        }
+      },
+    );
   }
 
   function rejoinConversations(current: HubConnectionLike) {
@@ -252,11 +256,13 @@ export function createHubManager({
     };
   }
 
-  function joinConversation(conversationId: string) {
+  function joinConversation(conversationId: string): Promise<void> {
     joined.add(conversationId);
     if (connection?.state === HubConnectionState.Connected) {
-      invokeJoin(connection, conversationId);
+      return invokeJoin(connection, conversationId);
     }
+    // Not connected: the join happens at the next connect, which also runs the `onConnected` listeners.
+    return Promise.resolve();
   }
 
   function leaveConversation(conversationId: string) {
