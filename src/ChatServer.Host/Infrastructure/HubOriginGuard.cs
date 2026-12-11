@@ -15,7 +15,9 @@ namespace ChatServer.Host.Infrastructure;
 /// handshake needs no CORS preflight. A browser cannot add a custom header to that handshake (the ADR-0033 defence), but it
 /// always sends the page's <c>Origin</c> on it, and on every negotiate and long-polling request from another origin, which
 /// the page cannot forge. A request with no <c>Origin</c> therefore comes from the app's own origin or from a non-browser
-/// client (the load harness, curl), which cannot borrow anyone's cookie, so it is let through. The guard runs before
+/// client (the load harness, curl), which cannot borrow anyone's cookie, so it is let through. A cross-site <c>no-cors</c> GET
+/// carries no <c>Origin</c> either; it needs a live connection token, which only a POST negotiate issues and a foreign page
+/// cannot read (ADR-0038). The guard runs before
 /// authentication: a refused request learns nothing about the session and changes nothing.
 /// </remarks>
 internal static class HubOriginGuard
@@ -47,7 +49,13 @@ internal static class HubOriginGuard
                 return;
             }
 
-            logger.LogInformation("Refused a hub request from origin {Origin}.", origin.ToString());
+            // Debug and bounded: the value is the caller's and the guard runs before any rate limit, so a loop of foreign
+            // requests must not fill the log (ADR-0038).
+            if (logger.IsEnabled(LogLevel.Debug))
+            {
+                logger.LogDebug("Refused a hub request from origin {Origin}.", Describe(origin));
+            }
+
             Error error = new ForbiddenError(ErrorCode, "This origin may not connect to the hub.");
             await error.ToProblem().ExecuteAsync(context);
         });
@@ -55,7 +63,27 @@ internal static class HubOriginGuard
         return app;
     }
 
-    internal static bool Applies(PathString path) => path.StartsWithSegments("/hubs", StringComparison.OrdinalIgnoreCase);
+    /// <summary>
+    /// True when the first non-empty segment is <c>hubs</c>. Empty segments are skipped, so <c>//hubs/chat</c> (nginx merges
+    /// the slashes to pick its location but forwards the URI as sent) is guarded whether or not routing would match it.
+    /// </summary>
+    internal static bool Applies(PathString path)
+    {
+        // The first non-empty segment, found on the span: this runs for every request, so it must not allocate.
+        var rest = path.Value.AsSpan().TrimStart('/');
+        var end = rest.IndexOf('/');
+        var first = end < 0 ? rest : rest[..end];
+        return first.Equals("hubs", StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal const int MaxLoggedOriginLength = 100;
+
+    /// <summary>The origin as it is logged: the header values joined and cut to <see cref="MaxLoggedOriginLength"/> characters.</summary>
+    internal static string Describe(StringValues origin)
+    {
+        var text = origin.ToString();
+        return text.Length <= MaxLoggedOriginLength ? text : string.Concat(text.AsSpan(0, MaxLoggedOriginLength), "...");
+    }
 }
 
 /// <summary>Bound from <c>Hub</c>. The browser origins that may connect to the hub (ADR-0036).</summary>
