@@ -1,6 +1,6 @@
 import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import { ApiError } from '../../api/errors';
 import { alice, createFakeApi, createFakeHub, member, renderApp, room } from '../../test/fakeApi';
 
@@ -232,5 +232,214 @@ describe('Room members and presence', () => {
 
     expect(api.social.sendFriendRequest).toHaveBeenCalledWith({ userId: 'u-bob' });
     expect(await within(info).findByText('Friend request sent to bob.')).toBeInTheDocument();
+  });
+});
+
+describe('Room view: losing the room and failing to load', () => {
+  it('INV66_a_member_who_loses_the_room_is_told_so_and_a_refused_rejoin_stops_offering_Join', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom('Member');
+    renderApp(api, '/rooms/r-1');
+    await screen.findByRole('list', { name: 'Messages' });
+
+    // Removed by an admin (which is also a ban, INV-65): the next refresh says I am no longer a member.
+    api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'engineering', myRole: 'None' }));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(await screen.findByText(/You are no longer a member of this room/)).toBeInTheDocument();
+    expect(screen.queryByText('You are not a member of this room.')).not.toBeInTheDocument();
+
+    api.rooms.join.mockRejectedValue(new ApiError(403, { code: 'rooms.banned' }));
+    await user.click(screen.getByRole('button', { name: 'Join room' }));
+
+    expect(await screen.findByText('You are banned from this room.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Join room' })).not.toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse public rooms' })).toHaveAttribute('href', '/rooms');
+  });
+
+  it('INV66_join_is_offered_again_when_the_room_is_read_again_after_a_refused_join', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(alice);
+    api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'engineering', myRole: 'None' }));
+    renderApp(api, '/rooms/r-1');
+    api.rooms.join.mockRejectedValue(new ApiError(403, { code: 'rooms.banned' }));
+    await user.click(await screen.findByRole('button', { name: 'Join room' }));
+    expect(await screen.findByRole('link', { name: 'Browse public rooms' })).toBeInTheDocument();
+
+    // An admin lifts the ban: the next read of the room (focus, hub reconnect, 30 s) brings Join back.
+    api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'engineering', myRole: 'None' }));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(await screen.findByRole('button', { name: 'Join room' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Browse public rooms' })).not.toBeInTheDocument();
+  });
+
+  it('a_room_whose_conversation_fails_to_open_offers_Try_again', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom();
+    api.messaging.openRoomConversation.mockRejectedValueOnce(new ApiError(503));
+    renderApp(api, '/rooms/r-1');
+
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('list', { name: 'Messages' })).toBeInTheDocument();
+    expect(api.messaging.openRoomConversation).toHaveBeenCalledTimes(2);
+  });
+
+  it('a_room_I_never_joined_does_not_claim_I_lost_it', async () => {
+    const api = createFakeApi(alice);
+    api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'engineering', myRole: 'None' }));
+    renderApp(api, '/rooms/r-1');
+
+    expect(await screen.findByText('You are not a member of this room.')).toBeInTheDocument();
+    expect(screen.queryByText(/no longer a member/)).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Join room' })).toBeInTheDocument();
+  });
+
+  it('a_load_failure_that_is_not_a_404_says_so_and_offers_Try_again', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom();
+    api.rooms.get.mockRejectedValueOnce(new ApiError(503));
+    renderApp(api, '/rooms/r-1');
+
+    expect(await screen.findByRole('heading', { name: 'Could not load the room' })).toBeInTheDocument();
+    expect(screen.queryByText('Room not available')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    // The placeholder pane is replaced by the chat pane once the conversation opens: wait for that, then look.
+    await screen.findByRole('list', { name: 'Messages' });
+    expect(screen.getByRole('heading', { name: '# engineering' })).toBeInTheDocument();
+  });
+
+  it('a_404_is_still_"not_available"_with_no_retry', async () => {
+    renderApp(createFakeApi(alice), '/rooms/r-missing');
+
+    expect(await screen.findByRole('heading', { name: 'Room not available' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+
+  it('a_member_list_that_fails_to_load_shows_a_retry_in_the_panel', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom();
+    const members = [member('u-olga', 'olga', 'Owner'), member('u-alice', 'alice')];
+    api.rooms.members.mockRejectedValueOnce(new ApiError(503));
+    api.rooms.members.mockResolvedValue(members);
+    renderApp(api, '/rooms/r-1');
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+
+    expect(await within(info).findByRole('alert')).toBeInTheDocument();
+    await user.click(within(info).getByRole('button', { name: 'Try again' }));
+
+    expect(await within(info).findByText('Members (2)')).toBeInTheDocument();
+    expect(within(info).queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('Room info drawer (below 1024px)', () => {
+  // jsdom's window is 1024px wide, which already matches (max-width: 1024px), so every test sets the width it means.
+  const original = Object.getOwnPropertyDescriptor(window, 'matchMedia');
+  function setWindow(width: 'narrow' | 'wide') {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: (media: string) => ({ matches: width === 'narrow', media, addEventListener: () => {}, removeEventListener: () => {} }),
+    });
+  }
+  afterEach(() => {
+    if (original) Object.defineProperty(window, 'matchMedia', original);
+    else delete (window as { matchMedia?: unknown }).matchMedia;
+  });
+
+  const toggleName = 'Show room info and members';
+
+  it('the_header_toggle_opens_the_panel_as_a_dialog_and_Esc_closes_it_returning_focus', async () => {
+    setWindow('narrow');
+    const user = userEvent.setup();
+    renderApp(memberRoom('Member'), '/rooms/r-1');
+    const toggle = await screen.findByRole('button', { name: toggleName });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('dialog', { name: 'Room info' })).not.toBeInTheDocument();
+
+    await user.click(toggle);
+
+    const drawer = await screen.findByRole('dialog', { name: 'Room info' });
+    expect(drawer).toHaveAttribute('aria-modal', 'true');
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(drawer).toContainElement(document.activeElement as HTMLElement);
+    expect(within(drawer).getByRole('button', { name: 'Close room info' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Room info' })).not.toBeInTheDocument();
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(toggle).toHaveFocus();
+  });
+
+  it('clicking_the_backdrop_or_the_close_button_closes_it', async () => {
+    setWindow('narrow');
+    const user = userEvent.setup();
+    renderApp(memberRoom('Member'), '/rooms/r-1');
+
+    await user.click(await screen.findByRole('button', { name: toggleName }));
+    const drawer = await screen.findByRole('dialog', { name: 'Room info' });
+    await user.click(drawer.previousElementSibling as HTMLElement); // the backdrop
+    expect(screen.queryByRole('dialog', { name: 'Room info' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: toggleName }));
+    await user.click(await screen.findByRole('button', { name: 'Close room info' }));
+    expect(screen.queryByRole('dialog', { name: 'Room info' })).not.toBeInTheDocument();
+  });
+
+  it('Esc_in_a_dialog_opened_from_the_drawer_closes_only_that_dialog', async () => {
+    setWindow('narrow');
+    const user = userEvent.setup();
+    renderApp(memberRoom('Member'), '/rooms/r-1');
+    await user.click(await screen.findByRole('button', { name: toggleName }));
+    const drawer = await screen.findByRole('dialog', { name: 'Room info' });
+
+    await user.click(await within(drawer).findByRole('button', { name: 'Leave room' }));
+    expect(await screen.findByRole('dialog', { name: 'Leave room' })).toBeInTheDocument();
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('dialog', { name: 'Leave room' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Room info' })).toBeInTheDocument();
+  });
+
+  it('Esc_in_an_open_member_menu_closes_only_the_menu_not_the_drawer', async () => {
+    setWindow('narrow');
+    const user = userEvent.setup();
+    renderApp(memberRoom('Admin'), '/rooms/r-1');
+    await user.click(await screen.findByRole('button', { name: toggleName }));
+    const drawer = await screen.findByRole('dialog', { name: 'Room info' });
+    await user.click(await within(drawer).findByRole('button', { name: 'Actions for bob' }));
+    expect(screen.getByRole('menu', { name: 'Actions for bob' })).toBeInTheDocument();
+
+    await user.keyboard('{Escape}');
+
+    expect(screen.queryByRole('menu', { name: 'Actions for bob' })).not.toBeInTheDocument();
+    expect(screen.getByRole('dialog', { name: 'Room info' })).toBeInTheDocument();
+  });
+
+  it('on_a_wide_window_the_panel_is_a_plain_column_and_never_a_dialog', async () => {
+    setWindow('wide');
+    const user = userEvent.setup();
+    renderApp(memberRoom('Member'), '/rooms/r-1');
+
+    await user.click(await screen.findByRole('button', { name: toggleName }));
+
+    expect(screen.queryByRole('dialog', { name: 'Room info' })).not.toBeInTheDocument();
+    expect(screen.getByRole('complementary', { name: 'Room info' })).toBeInTheDocument();
+  });
+
+  it('pages_without_a_room_panel_have_no_toggle', async () => {
+    renderApp(createFakeApi(alice), '/contacts');
+
+    await screen.findByRole('heading', { name: 'Contacts', level: 1 });
+    expect(screen.queryByRole('button', { name: toggleName })).not.toBeInTheDocument();
   });
 });

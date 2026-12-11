@@ -168,6 +168,9 @@ export function SessionsPage() {
             </table>
           </div>
         ) : null}
+        {load.status === 'ready' && load.sessions.every((session) => session.isCurrent) ? (
+          <p className={styles.muted}>This is your only session. No other browsers are signed in to your account.</p>
+        ) : null}
       </div>
     </MainPane>
   );

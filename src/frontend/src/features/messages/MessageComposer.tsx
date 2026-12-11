@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ClipboardEvent, type FormEvent, type KeyboardEvent } from 'react';
 import { useApi } from '../../api/client';
 import { ApiError } from '../../api/errors';
 import { Limits } from '../../limits';
@@ -8,11 +8,12 @@ import { Notice } from '../../ui/Notice';
 import { Composer } from '../../shell/Composer';
 import shell from '../../shell/shell.module.css';
 import { describeComposerError, type ComposerFailure } from './describeSendError';
+import { EmojiPicker } from './EmojiPicker';
 import { formatBytes } from './format';
 import styles from './messages.module.css';
 import type { StreamMessage } from './messageStreamReducer';
 import { useStagedAttachments } from './stagedAttachments';
-import { CounterThresholdBytes, checkMessageText, describeTextProblem } from './utf8';
+import { CounterThresholdBytes, checkMessageText, describeTextProblem, utf8ByteLength } from './utf8';
 
 export type ComposerMode =
   | { kind: 'compose' }
@@ -86,6 +87,17 @@ function ActiveComposer({
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const counterId = useId();
+  // Where the caret goes once React has put an inserted emoji into the textarea.
+  const pendingCaret = useRef<number | null>(null);
+
+  useLayoutEffect(() => {
+    const caret = pendingCaret.current;
+    const input = inputRef.current;
+    if (caret === null || !input) return;
+    pendingCaret.current = null;
+    input.focus();
+    input.setSelectionRange(caret, caret);
+  }, [text]);
 
   const editing = mode.kind === 'edit';
   const editedId = mode.kind === 'edit' ? mode.message.id : null;
@@ -190,6 +202,22 @@ function ActiveComposer({
     }
   }
 
+  /** Puts an emoji at the caret (or over the selection). Text is limited in UTF-8 bytes, and an emoji is 4 or more (INV-10). */
+  function insertEmoji(emoji: string) {
+    const input = inputRef.current;
+    const start = input?.selectionStart ?? text.length;
+    const end = input?.selectionEnd ?? text.length;
+    const next = text.slice(0, start) + emoji + text.slice(end);
+    if (utf8ByteLength(next) > Limits.MaxMessageTextBytes) {
+      setFailure({ message: 'There is no room for that emoji: the message is at the size limit.', followUp: 'none' });
+      input?.focus();
+      return;
+    }
+    setFailure(null);
+    pendingCaret.current = start + emoji.length;
+    setText(next);
+  }
+
   function onSubmit(event: FormEvent) {
     event.preventDefault();
     void submit();
@@ -278,6 +306,7 @@ function ActiveComposer({
       {failure ? <Notice tone="error">{failure.message}</Notice> : null}
 
       <div className={shell.composerTools}>
+        <EmojiPicker disabled={busy !== null} onPick={insertEmoji} />
         {editing ? null : (
           <>
             <Button size="small" variant="ghost" disabled={busy !== null} onClick={() => fileRef.current?.click()}>

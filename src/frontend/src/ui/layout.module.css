@@ -48,7 +48,7 @@
 .table th,
 .table td {
   padding: var(--space-2) var(--space-3);
-  border-bottom: 1px solid var(--border-hairline);
+  border-bottom: var(--line);
   text-align: left;
   vertical-align: middle;
   overflow-wrap: anywhere;
@@ -65,7 +65,12 @@
   border-bottom: none;
 }
 
-.nameCell {
+/*
+ * Browsers do not reliably honour max-width on a table cell, so the cap goes on the truncating element
+ * inside it. That clamps the cell's intrinsic width too, so a 64-character name shows an ellipsis
+ * instead of squeezing the other columns or scrolling the table sideways.
+ */
+.nameCell :global(.truncate) {
   max-width: 16rem;
 }
 
@@ -96,31 +101,30 @@
   font-size: var(--text-sm);
 }
 
-.messages {
+/* A plain list of rows (for example the Admins tab) with no bullets and no indent. */
+.plainList {
   display: flex;
   flex-direction: column;
-  gap: var(--space-1);
+  gap: var(--space-2);
   margin: 0;
-  padding: var(--space-3) var(--space-4);
+  padding: 0;
   list-style: none;
 }
 
-.message {
-  min-width: 0;
+/* A form whose fields belong to the surrounding dialog layout (the buttons live in the footer). */
+.contents {
+  display: contents;
 }
 
-.messageMeta {
-  color: var(--text-muted);
-  font-size: var(--text-xs);
+/* A short bulleted list inside a dialog. */
+.bullets {
+  margin: var(--space-2) 0 0;
+  padding-left: var(--space-5);
 }
 
-.messageAuthor {
-  font-weight: var(--weight-bold);
-}
-
-.attachmentName {
-  color: var(--text-secondary);
-  font-size: var(--text-sm);
+/* Paragraph that follows a heading or notice on a standalone screen. */
+.stackTop {
+  margin-top: var(--space-3);
 }
 
 .radioGroup {

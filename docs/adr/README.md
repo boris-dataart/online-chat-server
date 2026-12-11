@@ -23,3 +23,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0016](0016-web-client-container.md) | Web client: React SPA in its own nginx container, same-origin reverse proxy, opt-in forwarded headers | Accepted |
 | [0017](0017-web-client-data-freshness.md) | Web client data freshness: hub pushes where they exist, refetch on mutation, focus, reconnect and a 30 s timer elsewhere | Accepted |
 | [0018](0018-web-client-message-stream.md) | Web client message stream: one reducer per conversation, id-keyed windowing, anchored scrolling, unread by refresh plus pushes | Accepted |
+| [0019](0019-web-client-narrow-viewports-and-connection-status.md) | Web client on narrow screens: room drawer, rail default, connection banner, honest load states, dependency-free emoji picker | Accepted |

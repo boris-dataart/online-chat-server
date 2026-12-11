@@ -8,6 +8,7 @@ import { useLoad } from '../../data/useLoad';
 import { useHubEvent } from '../../realtime/RealtimeProvider';
 import { Composer } from '../../shell/Composer';
 import { MainPane } from '../../shell/PageHeader';
+import { Button } from '../../ui/Button';
 import { Notice } from '../../ui/Notice';
 import layout from '../../ui/layout.module.css';
 import { useContacts } from '../contacts/ContactsProvider';
@@ -64,8 +65,11 @@ function DirectChat({ userId }: { userId: string }) {
   if (state.status === 'error') {
     const error = state.error;
     const unavailable = error instanceof ApiError && error.code === MessagingErrors.directChatUnavailable;
+    const noSuchUser = error instanceof ApiError && error.status === 404;
+    // Anything else (network, 5xx) may pass: say so and offer another try instead of calling the chat unavailable.
+    const temporary = !unavailable && !noSuchUser;
     return (
-      <MainPane title={title} footer={<Composer reason="This chat is not available." />}>
+      <MainPane title={title} footer={<Composer reason={temporary ? 'The chat could not be loaded.' : 'This chat is not available.'} />}>
         <div className={layout.page}>
           <Notice tone="error">
             {unavailable && blockedByMe ? (
@@ -77,12 +81,17 @@ function DirectChat({ userId }: { userId: string }) {
               <>
                 You can message only friends. Send a request from <Link to="/contacts">Contacts</Link>.
               </>
-            ) : error instanceof ApiError && error.status === 404 ? (
+            ) : noSuchUser ? (
               'No such user.'
             ) : (
               describeError(error)
             )}
           </Notice>
+          {temporary ? (
+            <div className={layout.actions}>
+              <Button onClick={() => reload()}>Try again</Button>
+            </div>
+          ) : null}
         </div>
       </MainPane>
     );

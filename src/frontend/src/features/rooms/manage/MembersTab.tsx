@@ -7,6 +7,7 @@ import { useAutoRefresh } from '../../../data/useAutoRefresh';
 import { useLoad } from '../../../data/useLoad';
 import { Button } from '../../../ui/Button';
 import { ConfirmDialog } from '../../../ui/ConfirmDialog';
+import { LoadFailure } from '../../../ui/LoadFailure';
 import { Notice } from '../../../ui/Notice';
 import { TextField } from '../../../ui/TextField';
 import { Truncate } from '../../../ui/Truncate';
@@ -55,7 +56,7 @@ export function MembersTab({ room, myId, onChanged }: TabProps) {
       <TextField label="Search member" type="search" value={filter} onChange={(e) => setFilter(e.target.value)} autoComplete="off" />
       {error ? <Notice tone="error">{error}</Notice> : null}
       {state.status === 'loading' ? <p className={layout.muted}>Loading members…</p> : null}
-      {state.status === 'error' ? <Notice tone="error">{describeError(state.error)}</Notice> : null}
+      {state.status === 'error' ? <LoadFailure error={state.error} onRetry={reload} onAccessLost={onChanged} /> : null}
       {state.status === 'ready' ? (
         <div className={layout.tableWrap}>
           <table className={layout.table}>

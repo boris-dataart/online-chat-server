@@ -3,6 +3,7 @@ import { Link } from 'react-router';
 import { useApi } from '../../api/client';
 import { describeError } from '../../api/errors';
 import type { CatalogItem } from '../../api/rooms';
+import { useAutoRefresh } from '../../data/useAutoRefresh';
 import { useLoad } from '../../data/useLoad';
 import { MainPane } from '../../shell/PageHeader';
 import { Button } from '../../ui/Button';
@@ -33,13 +34,25 @@ export function PublicRoomsPage() {
   }, [text]);
 
   const load = useCallback(() => roomsApi.catalog(query ? { search: query } : {}), [roomsApi, query]);
-  const { state } = useLoad(load);
+  const { state, reload } = useLoad(load);
 
   const memberOf = new Set(mine.map((r) => r.id));
   const extraForQuery = extra?.query === query ? extra : null;
   const first = state.status === 'ready' ? state.data : null;
-  const items = first ? [...first.items, ...(extraForQuery?.items ?? [])] : [];
+  // Rooms can appear or vanish between pages; an id never shows twice.
+  const seen = new Set<string>();
+  const items = (first ? [...first.items, ...(extraForQuery?.items ?? [])] : []).filter((item) => {
+    if (seen.has(item.id)) return false;
+    seen.add(item.id);
+    return true;
+  });
   const cursor = extraForQuery ? extraForQuery.cursor : (first?.nextCursor ?? null);
+
+  // The catalog is not pushed (ADR-0017), so new rooms show up on focus, reconnect and a timer. Once the user
+  // has paged past the first page a refetch would reshuffle what they are reading, so that waits for a new search.
+  useAutoRefresh(async () => {
+    if (extraForQuery === null) reload();
+  }, { immediate: false });
 
   async function loadMore() {
     if (!cursor) return;
@@ -72,7 +85,14 @@ export function PublicRoomsPage() {
         </div>
         {joinError ? <Notice tone="error">{joinError}</Notice> : null}
         {state.status === 'loading' ? <p className={layout.muted}>Loading rooms…</p> : null}
-        {state.status === 'error' ? <Notice tone="error">{describeError(state.error)}</Notice> : null}
+        {state.status === 'error' ? (
+          <>
+            <Notice tone="error">{describeError(state.error)}</Notice>
+            <div>
+              <Button onClick={() => reload()}>Try again</Button>
+            </div>
+          </>
+        ) : null}
         {state.status === 'ready' && items.length === 0 ? (
           <p className={layout.muted}>{query ? 'No public rooms match your search.' : 'There are no public rooms yet. Create the first one.'}</p>
         ) : null}
@@ -107,7 +127,6 @@ export function PublicRoomsPage() {
                       ) : (
                         <Button
                           size="small"
-                          variant="primary"
                           disabled={busyId !== null}
                           aria-label={`Join ${room.name}`}
                           onClick={() => void join(room.id)}

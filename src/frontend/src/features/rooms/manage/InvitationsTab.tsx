@@ -4,6 +4,7 @@ import { describeError } from '../../../api/errors';
 import { useAutoRefresh } from '../../../data/useAutoRefresh';
 import { useLoad } from '../../../data/useLoad';
 import { Button } from '../../../ui/Button';
+import { LoadFailure } from '../../../ui/LoadFailure';
 import { Notice } from '../../../ui/Notice';
 import { Truncate } from '../../../ui/Truncate';
 import layout from '../../../ui/layout.module.css';
@@ -16,14 +17,14 @@ import type { TabProps } from './types';
  * Only private rooms have invitations (spec §2.4.4). Only the inviter can withdraw an invitation, so
  * other rows show no Revoke.
  */
-export function InvitationsTab({ room, myId }: TabProps) {
+export function InvitationsTab({ room, myId, onChanged }: TabProps) {
   if (room.visibility !== 'Private') {
     return <Notice tone="info">Invitations are for private rooms. Anyone can join a public room from the catalog.</Notice>;
   }
-  return <PrivateInvitations room={room} myId={myId} />;
+  return <PrivateInvitations room={room} myId={myId} onChanged={onChanged} />;
 }
 
-function PrivateInvitations({ room, myId }: Pick<TabProps, 'room' | 'myId'>) {
+function PrivateInvitations({ room, myId, onChanged }: TabProps) {
   const { rooms } = useApi();
   const load = useCallback(() => rooms.roomInvitations(room.id), [rooms, room.id]);
   const { state, reload } = useLoad(load);
@@ -50,7 +51,7 @@ function PrivateInvitations({ room, myId }: Pick<TabProps, 'room' | 'myId'>) {
       {error ? <Notice tone="error">{error}</Notice> : null}
       <h3 className={layout.sectionTitle}>Pending invitations</h3>
       {state.status === 'loading' ? <p className={layout.muted}>Loading invitations…</p> : null}
-      {state.status === 'error' ? <Notice tone="error">{describeError(state.error)}</Notice> : null}
+      {state.status === 'error' ? <LoadFailure error={state.error} onRetry={reload} onAccessLost={onChanged} /> : null}
       {state.status === 'ready' && state.data.length === 0 ? <p className={layout.muted}>No pending invitations.</p> : null}
       {state.status === 'ready' && state.data.length > 0 ? (
         <div className={layout.tableWrap}>

@@ -134,6 +134,24 @@ jobs:
           # The hub is proxied too: an anonymous negotiate reaches Host and is refused there.
           hub=$(curl --silent --output /dev/null --write-out '%{http_code}' -X POST "http://localhost:8081/hubs/chat/negotiate?negotiateVersion=1")
           test "$hub" = "401"
+          # The WebSocket upgrade must survive the proxy too. An anonymous upgrade is refused with 401 whether or not the
+          # Upgrade/Connection map in nginx.conf works, so sign in and expect 101 Switching Protocols.
+          jar=$(mktemp)
+          user="smoke$RANDOM"
+          curl --fail --silent --show-error -c "$jar" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$user@example.com\",\"username\":\"$user\",\"password\":\"Passw0rd!Passw0rd\"}" \
+            http://localhost:8081/api/identity/register --output /dev/null
+          curl --fail --silent --show-error -b "$jar" -c "$jar" -H 'Content-Type: application/json' \
+            -d "{\"email\":\"$user@example.com\",\"password\":\"Passw0rd!Passw0rd\"}" \
+            http://localhost:8081/api/identity/sign-in --output /dev/null
+          token=$(curl --fail --silent --show-error -b "$jar" -X POST "http://localhost:8081/hubs/chat/negotiate?negotiateVersion=1" \
+            | sed -n 's/.*"connectionToken":"\([^"]*\)".*/\1/p')
+          test -n "$token"
+          # curl never completes a WebSocket session, so it ends on --max-time; the status line is already written.
+          ws=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 -b "$jar" \
+            -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+            -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://localhost:8081/hubs/chat?id=$token" || true)
+          test "$ws" = "101"
 
       - name: Dump logs on failure
         if: failure()

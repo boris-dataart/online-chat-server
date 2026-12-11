@@ -4,6 +4,7 @@ import { describeError } from '../../../api/errors';
 import { useAutoRefresh } from '../../../data/useAutoRefresh';
 import { useLoad } from '../../../data/useLoad';
 import { Button } from '../../../ui/Button';
+import { LoadFailure } from '../../../ui/LoadFailure';
 import { Notice } from '../../../ui/Notice';
 import { Truncate } from '../../../ui/Truncate';
 import layout from '../../../ui/layout.module.css';
@@ -37,7 +38,7 @@ export function BannedTab({ room, onChanged }: TabProps) {
   }
 
   if (state.status === 'loading') return <p className={layout.muted}>Loading banned users…</p>;
-  if (state.status === 'error') return <Notice tone="error">{describeError(state.error)}</Notice>;
+  if (state.status === 'error') return <LoadFailure error={state.error} onRetry={reload} onAccessLost={onChanged} />;
 
   return (
     <>

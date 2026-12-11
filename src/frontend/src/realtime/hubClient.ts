@@ -62,6 +62,13 @@ export interface HubManagerOptions {
   random?: () => number;
 }
 
+/**
+ * What the tab's connection is doing, for the connection banner.
+ * `idle` before start and after stop; `connecting` during the first attempt; `connected`; and `reconnecting`
+ * from the moment a live connection drops, or the first attempt fails, until it is up again.
+ */
+export type HubStatus = 'idle' | 'connecting' | 'connected' | 'reconnecting';
+
 export type HubEventName = keyof HubEventPayloads;
 export type HubEventHandler<K extends HubEventName> = (payload: HubEventPayloads[K]) => void;
 
@@ -92,6 +99,9 @@ export interface HubManager {
   joinConversation(conversationId: string): Promise<void>;
   leaveConversation(conversationId: string): void;
   readonly connection: HubConnectionLike | null;
+  readonly status: HubStatus;
+  /** Calls `listener` whenever `status` changes. Returns the unsubscribe function. */
+  onStatusChange(listener: () => void): () => void;
 }
 
 export function createHubManager({
@@ -109,6 +119,14 @@ export function createHubManager({
   const bound = new Set<HubEventName>();
   const connectedListeners = new Set<() => void>();
   const joined = new Set<string>();
+  let status: HubStatus = 'idle';
+  const statusListeners = new Set<() => void>();
+
+  function setStatus(next: HubStatus) {
+    if (status === next) return;
+    status = next;
+    for (const listener of [...statusListeners]) listener();
+  }
 
   function bindEvent(current: HubConnectionLike, event: HubEventName) {
     if (bound.has(event)) return;
@@ -188,9 +206,11 @@ export function createHubManager({
   async function connect(current: HubConnectionLike) {
     try {
       await current.start();
+      if (active && connection === current) setStatus('connected');
       afterConnected(current);
     } catch {
       if (!active || connection !== current) return;
+      setStatus('reconnecting');
       if (await checkSessionOrStop()) scheduleRetry(current);
     }
   }
@@ -198,17 +218,24 @@ export function createHubManager({
   async function start() {
     if (active) return;
     active = true;
+    setStatus('connecting');
     const current = createConnection();
     connection = current;
     bound.clear();
     for (const event of handlers.keys()) bindEvent(current, event);
 
     current.onreconnecting(() => {
-      if (active && connection === current) void checkSessionOrStop();
+      if (!active || connection !== current) return;
+      setStatus('reconnecting');
+      void checkSessionOrStop();
     });
-    current.onreconnected(() => afterConnected(current));
+    current.onreconnected(() => {
+      if (active && connection === current) setStatus('connected');
+      afterConnected(current);
+    });
     current.onclose(() => {
       if (!active || connection !== current) return;
+      setStatus('reconnecting');
       void checkSessionOrStop().then((stillValid) => {
         if (stillValid) scheduleRetry(current);
       });
@@ -219,6 +246,7 @@ export function createHubManager({
 
   async function stop() {
     active = false;
+    setStatus('idle');
     activityPending = false;
     clearRetry();
     const current = connection;
@@ -246,6 +274,13 @@ export function createHubManager({
     if (connection) bindEvent(connection, event);
     return () => {
       set.delete(handler as (payload: unknown) => void);
+    };
+  }
+
+  function onStatusChange(listener: () => void) {
+    statusListeners.add(listener);
+    return () => {
+      statusListeners.delete(listener);
     };
   }
 
@@ -281,8 +316,12 @@ export function createHubManager({
     onConnected,
     joinConversation,
     leaveConversation,
+    onStatusChange,
     get connection() {
       return connection;
+    },
+    get status() {
+      return status;
     },
   };
 }

@@ -1,6 +1,8 @@
 import { NavLink, Outlet } from 'react-router';
 import { useCurrentUser } from '../auth/useAuth';
 import { AppData } from './AppData';
+import { ConnectionBanner } from './ConnectionBanner';
+import { InfoDrawerProvider } from './InfoDrawer';
 import { Sidebar } from './Sidebar';
 import { Logo, TopBar } from './TopBar';
 import styles from './shell.module.css';
@@ -15,10 +17,13 @@ export function AppShell() {
     <AppData key={user.userId}>
       <div className={styles.app}>
         <TopBar />
-        <div className={styles.body}>
-          <Sidebar />
-          <Outlet />
-        </div>
+        <ConnectionBanner />
+        <InfoDrawerProvider>
+          <div className={styles.body}>
+            <Sidebar />
+            <Outlet />
+          </div>
+        </InfoDrawerProvider>
       </div>
     </AppData>
   );

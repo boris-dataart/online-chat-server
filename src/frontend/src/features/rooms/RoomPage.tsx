@@ -29,6 +29,12 @@ function RoomScreen({ roomId }: { roomId: string }) {
   const { state, reload } = useLoad(load);
   useAutoRefresh(async () => reload(), { immediate: false });
 
+  // The API does not say why my role became None (it never reveals a ban), but I can see it change: if I was a
+  // member of this room a moment ago, I lost my place (removed, which is also a ban, or left in another tab).
+  const [wasMember, setWasMember] = useState(false);
+  const isMember = state.status === 'ready' && state.data.myRole !== 'None';
+  if (isMember && !wasMember) setWasMember(true);
+
   const gone = state.status === 'error' && state.error instanceof ApiError && state.error.status === 404;
   useEffect(() => {
     // The room vanished (deleted, or I was removed): bring the sidebar up to date.
@@ -43,42 +49,72 @@ function RoomScreen({ roomId }: { roomId: string }) {
     );
   }
   if (state.status === 'error') {
-    return <RoomGone message={gone ? 'This room does not exist, or you no longer have access to it.' : describeError(state.error)} />;
+    return gone ? (
+      <RoomGone message="This room does not exist, or you no longer have access to it." />
+    ) : (
+      <RoomGone title="Could not load the room" message={describeError(state.error)} onRetry={reload} />
+    );
   }
   const room = state.data;
   return room.myRole === 'None' ? (
-    <JoinPrompt room={room} onJoined={reload} />
+    <JoinPrompt room={room} onJoined={reload} lostMembership={wasMember} />
   ) : (
     <MemberRoom room={room} reloadRoom={reload} />
   );
 }
 
-function RoomGone({ message }: { message: string }) {
+interface RoomGoneProps {
+  message: string;
+  title?: string;
+  /** Offered when the failure may be temporary (anything but "not found"). */
+  onRetry?: () => void;
+}
+
+function RoomGone({ message, title = 'Room not available', onRetry }: RoomGoneProps) {
   return (
-    <MainPane title="Room not available" footer={<Composer reason="This room is not available." />}>
+    <MainPane title={title} footer={<Composer reason={onRetry ? 'The room could not be loaded.' : 'This room is not available.'} />}>
       <div className={layout.page}>
         <Notice tone="error">{message}</Notice>
-        <p>
+        <div className={layout.actions}>
+          {onRetry ? <Button onClick={onRetry}>Try again</Button> : null}
           <Link to="/rooms">Browse public rooms</Link>
-        </p>
+        </div>
       </div>
     </MainPane>
   );
 }
 
 /** A public room I have not joined: its details and a Join button, no members and no messages (INV-52). */
-function JoinPrompt({ room, onJoined }: { room: RoomView; onJoined: () => void }) {
-  const { join, busyId, error } = useJoinRoom({ onJoined });
+function JoinPrompt({ room, onJoined, lostMembership }: { room: RoomView; onJoined: () => void; lostMembership: boolean }) {
+  const { join, busyId, error, refused, resetRefused } = useJoinRoom({ onJoined });
+  // A ban can be lifted: when the room is read again (the 30 s refresh), Join is offered again and the server decides.
+  const [seenRoom, setSeenRoom] = useState(room);
+  if (seenRoom !== room) {
+    setSeenRoom(room);
+    resetRefused();
+  }
   return (
     <>
       <MainPane title={`# ${room.name}`} description={room.description} footer={<Composer reason="Join the room to take part." />}>
         <div className={layout.page}>
-          <p>You are not a member of this room.</p>
+          {lostMembership ? (
+            <Notice tone="info">
+              You are no longer a member of this room. You may have left it in another tab, or an admin removed you, which also
+              bans you from joining again.
+            </Notice>
+          ) : (
+            <p>You are not a member of this room.</p>
+          )}
           {error ? <Notice tone="error">{error}</Notice> : null}
-          <div>
-            <Button variant="primary" disabled={busyId !== null} onClick={() => void join(room.id)}>
-              {busyId === room.id ? 'Joining…' : 'Join room'}
-            </Button>
+          {/* A refused join (a ban) cannot succeed on a second try, so it is no longer offered. */}
+          <div className={layout.actions}>
+            {refused ? (
+              <Link to="/rooms">Browse public rooms</Link>
+            ) : (
+              <Button variant={lostMembership ? 'secondary' : 'primary'} disabled={busyId !== null} onClick={() => void join(room.id)}>
+                {busyId === room.id ? 'Joining…' : 'Join room'}
+              </Button>
+            )}
           </div>
         </div>
       </MainPane>
@@ -97,7 +133,8 @@ function MemberRoom({ room, reloadRoom }: { room: RoomView; reloadRoom: () => vo
   const { state: membersState, reload: reloadMembers } = useLoad(loadMembers);
   useAutoRefresh(async () => reloadMembers(), { immediate: false });
   const loadConversation = useCallback(() => messaging.openRoomConversation(room.id), [messaging, room.id]);
-  const { state: chatState } = useLoad(loadConversation);
+  const { state: chatState, reload: reloadChat } = useLoad(loadConversation);
+  useAutoRefresh(async () => (chatState.status === 'error' ? reloadChat() : undefined), { immediate: false });
 
   const conversationId = chatState.status === 'ready' ? chatState.data.id : null;
   useHubEvent('ConversationDeleted', (event) => {
@@ -145,11 +182,24 @@ function MemberRoom({ room, reloadRoom }: { room: RoomView; reloadRoom: () => vo
           {chatState.status === 'error' ? (
             <div className={layout.page}>
               <Notice tone="error">{describeError(chatState.error)}</Notice>
+              <div className={layout.actions}>
+                <Button variant="secondary" onClick={() => void reloadChat()}>
+                  Try again
+                </Button>
+              </div>
             </div>
           ) : null}
         </MainPane>
       )}
-      <RoomInfoPanel room={room} members={members} myId={me.userId} onChanged={onChanged} />
+      <RoomInfoPanel
+        room={room}
+        members={members}
+        myId={me.userId}
+        onChanged={onChanged}
+        membersLoading={membersState.status === 'loading'}
+        membersError={membersState.status === 'error' ? describeError(membersState.error) : null}
+        onRetryMembers={reloadMembers}
+      />
     </>
   );
 }

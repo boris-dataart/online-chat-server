@@ -247,3 +247,29 @@ describe('Personal chat', () => {
     expect(within(screen.getByRole('alert')).getByRole('link', { name: 'Contacts' })).toHaveAttribute('href', '/contacts');
   });
 });
+
+describe('Personal chat: load failures', () => {
+  it('a_temporary_failure_says_so_and_Try_again_opens_the_chat', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(alice);
+    api.social.friends.mockResolvedValue([friend('u-bob', 'bob')]);
+    api.messaging.openDirect.mockRejectedValueOnce(new ApiError(503));
+    renderApp(api, '/direct/u-bob');
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByText('The chat could not be loaded.', { selector: '.visually-hidden' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('list', { name: 'Messages' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('no_such_user_and_an_unavailable_chat_offer_no_retry_because_retrying_cannot_help', async () => {
+    const api = createFakeApi(alice);
+    api.messaging.openDirect.mockRejectedValue(new ApiError(404));
+    renderApp(api, '/direct/u-nobody');
+
+    expect(await screen.findByText('No such user.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Try again' })).not.toBeInTheDocument();
+  });
+});

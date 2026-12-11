@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApi } from '../../api/client';
+import { describeError } from '../../api/errors';
 import type { BanView, FriendRequestView, FriendView } from '../../api/social';
 import { useAutoRefresh } from '../../data/useAutoRefresh';
 import { usePresence } from '../presence/PresenceProvider';
@@ -10,7 +11,10 @@ interface ContactsValue {
   outgoing: FriendRequestView[];
   /** Users I banned (the API never reveals who banned me). */
   bans: BanView[];
+  /** False until a load has succeeded: the lists above are then placeholders, not "none". */
   loaded: boolean;
+  /** Why the latest refresh failed, or null. After a first success the last good lists stay on screen. */
+  error: string | null;
   refresh(): Promise<void>;
 }
 
@@ -26,6 +30,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     outgoing: [],
     bans: [],
     loaded: false,
+    error: null,
   });
   const latest = useRef(0);
 
@@ -35,13 +40,13 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     try {
       const [friends, requests, bans] = await Promise.all([social.friends(), social.friendRequests(), social.bans()]);
       if (ticket !== latest.current) return;
-      setState({ friends, incoming: requests.incoming, outgoing: requests.outgoing, bans, loaded: true });
+      setState({ friends, incoming: requests.incoming, outgoing: requests.outgoing, bans, loaded: true, error: null });
       ingest(
         friends.map((f) => ({ userId: f.userId, status: f.presence })),
         since,
       );
-    } catch {
-      if (ticket === latest.current) setState((s) => ({ ...s, loaded: true }));
+    } catch (error) {
+      if (ticket === latest.current) setState((s) => ({ ...s, error: describeError(error) }));
     }
   }, [social, ingest, stamp]);
 

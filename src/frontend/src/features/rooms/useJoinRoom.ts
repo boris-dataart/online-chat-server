@@ -22,10 +22,12 @@ export function useJoinRoom({ onJoined }: { onJoined?: () => void } = {}) {
   const navigate = useNavigate();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [error, setError] = useState<string>();
+  const [refused, setRefused] = useState(false);
 
   async function join(roomId: string) {
     setBusyId(roomId);
     setError(undefined);
+    setRefused(false);
     try {
       await rooms.join(roomId);
       await refresh();
@@ -33,11 +35,13 @@ export function useJoinRoom({ onJoined }: { onJoined?: () => void } = {}) {
       else navigate(`/rooms/${roomId}`);
     } catch (e) {
       setError(describeJoinError(e));
+      // A ban is a decision, not a glitch: retrying the same request cannot succeed (INV-66).
+      setRefused(e instanceof ApiError && (e.code === RoomErrors.banned || e.status === 403));
       void refresh(); // the failure may show the lists are stale (a withdrawn invitation, a deleted room)
     } finally {
       setBusyId(null);
     }
   }
 
-  return { join, busyId, error };
+  return { join, busyId, error, refused, resetRefused: () => setRefused(false) };
 }

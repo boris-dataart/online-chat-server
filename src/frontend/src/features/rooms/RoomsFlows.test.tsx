@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../api/errors';
@@ -240,5 +240,81 @@ describe('Invite by username', () => {
 
     await screen.findByRole('button', { name: 'Leave room' });
     expect(screen.queryByRole('button', { name: 'Invite user' })).not.toBeInTheDocument();
+  });
+});
+
+describe('Public room catalog: states and freshness', () => {
+  const engineering = { id: 'r-1', name: 'engineering', description: 'backend', memberCount: 38 };
+  const random = { id: 'r-2', name: 'random', description: 'anything', memberCount: 4 };
+
+  it('a_failed_load_shows_the_reason_and_Try_again_recovers', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(alice);
+    api.rooms.catalog.mockRejectedValueOnce(new ApiError(503));
+    api.rooms.catalog.mockResolvedValue({ items: [engineering], nextCursor: null });
+    renderApp(api, '/rooms');
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('engineering')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('says_there_are_no_rooms_yet_and_says_nothing_matched_a_search', async () => {
+    const user = userEvent.setup();
+    renderApp(createFakeApi(alice), '/rooms');
+
+    expect(await screen.findByText('There are no public rooms yet. Create the first one.')).toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox', { name: 'Search the catalog' }), 'zzz');
+
+    expect(await screen.findByText('No public rooms match your search.')).toBeInTheDocument();
+  });
+
+  it('a_room_created_meanwhile_appears_when_the_window_regains_focus', async () => {
+    const api = createFakeApi(alice);
+    api.rooms.catalog.mockResolvedValue({ items: [engineering], nextCursor: null });
+    renderApp(api, '/rooms');
+    await screen.findByText('engineering');
+
+    api.rooms.catalog.mockResolvedValue({ items: [engineering, random], nextCursor: null });
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    expect(await screen.findByText('random')).toBeInTheDocument();
+  });
+
+  it('does_not_refetch_the_first_page_under_a_user_who_has_paged_further', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(alice);
+    api.rooms.catalog
+      .mockResolvedValueOnce({ items: [engineering], nextCursor: 'C1' })
+      .mockResolvedValueOnce({ items: [random], nextCursor: null });
+    renderApp(api, '/rooms');
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('random');
+    const calls = api.rooms.catalog.mock.calls.length;
+
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    expect(api.rooms.catalog.mock.calls.length).toBe(calls);
+  });
+
+  it('a_room_that_shifts_between_pages_is_listed_once', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(alice);
+    api.rooms.catalog
+      .mockResolvedValueOnce({ items: [engineering], nextCursor: 'C1' })
+      .mockResolvedValueOnce({ items: [engineering, random], nextCursor: null });
+    renderApp(api, '/rooms');
+
+    await user.click(await screen.findByRole('button', { name: 'Load more' }));
+    await screen.findByText('random');
+
+    expect(screen.getAllByText('engineering', { selector: 'table *' })).toHaveLength(1);
   });
 });

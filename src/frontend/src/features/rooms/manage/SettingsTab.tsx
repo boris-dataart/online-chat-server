@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router';
 import { useApi } from '../../../api/client';
 import { Button } from '../../../ui/Button';
 import { ConfirmDialog } from '../../../ui/ConfirmDialog';
+import layout from '../../../ui/layout.module.css';
 import { Notice } from '../../../ui/Notice';
 import { RoomSettingsForm } from '../RoomSettingsForm';
 import { useRooms } from '../RoomsProvider';
@@ -32,7 +33,7 @@ export function SettingsTab({ room, onChanged, onClose }: TabProps & { onClose: 
           onChanged();
         }}
       >
-        <div className="actions" style={{ display: 'flex', gap: 'var(--space-2)' }}>
+        <div className={layout.actions}>
           <Button type="submit" variant="primary" disabled={saving}>
             {saving ? 'Saving…' : 'Save changes'}
           </Button>
