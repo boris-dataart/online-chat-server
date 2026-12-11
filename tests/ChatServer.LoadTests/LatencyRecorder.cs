@@ -11,7 +11,8 @@ internal sealed class LatencyRecorder
 
     public TimeSpan Max => _samplesMs.IsEmpty ? TimeSpan.Zero : TimeSpan.FromMilliseconds(_samplesMs.Max());
 
-    public void Record(TimeSpan latency) => _samplesMs.Add(Math.Max(0, latency.TotalMilliseconds));
+    /// <summary>Negative samples are kept on purpose: an effect measured before its cause is a measurement error the caller must see.</summary>
+    public void Record(TimeSpan latency) => _samplesMs.Add(latency.TotalMilliseconds);
 
     public TimeSpan Percentile(double p)
     {

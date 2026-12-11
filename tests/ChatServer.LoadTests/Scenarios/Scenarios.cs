@@ -162,6 +162,8 @@ internal sealed class RoomFanoutScenario : IScenario
         var latency = new LatencyRecorder();
         var errors = new ConcurrentQueue<string>();
         var received = 0L;
+        var ledger = new DeliveryLedger();
+        var ownSent = new ConcurrentDictionary<Guid, long>();
         var connections = new List<HubConnection>(connectedCount);
         foreach (var user in connectedUsers)
         {
@@ -174,6 +176,11 @@ internal sealed class RoomFanoutScenario : IScenario
                     || m.GetProperty("authorId").GetGuid() == me)
                 {
                     return; // not ours, or the sender's own echo
+                }
+
+                if (!ledger.Record(me, m.GetProperty("id").GetInt64()))
+                {
+                    return; // duplicate: counted by the ledger, not as a second sample
                 }
 
                 latency.Record(Stopwatch.GetElapsedTime(sentAt, arrived));
@@ -218,6 +225,7 @@ internal sealed class RoomFanoutScenario : IScenario
                         await api.SendJsonAsync(HttpMethod.Post, $"/api/messaging/conversations/{conversationId}/messages", sender,
                             new { conversationId, text = DeliveryMarker.Format(tick) }, ct);
                         Interlocked.Increment(ref sent);
+                        ownSent.AddOrUpdate(sender.Id, 1, (_, n) => n + 1);
                     }
                     catch (Exception ex) when (ex is not OperationCanceledException)
                     {
@@ -241,9 +249,11 @@ internal sealed class RoomFanoutScenario : IScenario
             }
 
             var got = Interlocked.Read(ref received);
-            var lost = expected - got;
-            var failures = errors.Count + (lost > 0 ? 1 : 0);
-            var detail = $"{sent:N0} messages × {connectedCount - 1} recipients = {expected:N0} expected, {got:N0} delivered, {lost:N0} lost, {errors.Count} send errors.{ScenarioSupport.Sample(errors)}";
+            // Per recipient: everything sent by others, exactly once.
+            var lost = ledger.Missing(connectedUsers.Select(u => (u.Id, Interlocked.Read(ref sent) - ownSent.GetValueOrDefault(u.Id))));
+            var duplicates = ledger.Duplicates;
+            var failures = errors.Count + (lost > 0 ? 1 : 0) + (duplicates > 0 ? 1 : 0);
+            var detail = $"{sent:N0} messages × {connectedCount - 1} recipients = {expected:N0} expected, {got:N0} delivered, {lost:N0} lost, {duplicates:N0} duplicated, {errors.Count} send errors.{ScenarioSupport.Sample(errors)}";
             return Verdicts.Latency(Name, latency, o.MessageDeliveryP95, failures, detail);
         }
         finally
@@ -318,6 +328,13 @@ internal sealed class PresenceFlipScenario : IScenario
                     if (current.TryGetValue(who, out var step) && step.Status == status && step.Seen.TryAdd(me, 0))
                     {
                         var latency = Stopwatch.GetElapsedTime(step.StartedAt, arrived);
+                        if (latency < TimeSpan.Zero)
+                        {
+                            // Only possible for the AFK step: the server flipped before --afk-threshold-seconds elapsed, so
+                            // the server's Presence:AfkThresholdSeconds is lower than the harness assumes. Never pass on that.
+                            errors.Enqueue($"{step.Kind}: notification arrived {-latency.TotalMilliseconds:0} ms before the assumed AFK threshold; server and --afk-threshold-seconds differ");
+                        }
+
                         all.Record(latency);
                         byKind.GetOrAdd(step.Kind, _ => new LatencyRecorder()).Record(latency);
                     }
@@ -489,10 +506,17 @@ internal sealed class HistoryScrollScenario : IScenario
             var pages = new List<TimeSpan>();
             long? before = null;
             long? lastId = null;
+            var maxPages = (o.HistoryMessages / o.HistoryPageSize) + 5; // a cursor bug must not loop forever
             try
             {
                 while (true)
                 {
+                    if (pages.Count >= maxPages)
+                    {
+                        errors.Enqueue($"{reader.Username}: still paging after {maxPages} pages; cursor is not advancing");
+                        break;
+                    }
+
                     var query = before is { } b ? $"?limit={o.HistoryPageSize}&before={b.ToString(CultureInfo.InvariantCulture)}" : $"?limit={o.HistoryPageSize}";
                     var start = Stopwatch.GetTimestamp();
                     var page = await api.SendJsonAsync(HttpMethod.Get, $"/api/messaging/conversations/{conversationId}/messages{query}", reader, null, ct);
@@ -521,7 +545,14 @@ internal sealed class HistoryScrollScenario : IScenario
                         break;
                     }
 
-                    before = next.GetInt64();
+                    var cursor = next.GetInt64();
+                    if (before is { } previous && cursor >= previous)
+                    {
+                        errors.Enqueue($"{reader.Username}: cursor {cursor} did not move past {previous}");
+                        break;
+                    }
+
+                    before = cursor;
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -546,6 +577,12 @@ internal sealed class HistoryScrollScenario : IScenario
                 deep.Record(p);
             }
         }));
+
+        // INV-05 says "at any depth": the deepest pages must meet the budget on their own, not hide in the pooled p95.
+        if (deep.Count > 0 && deep.Percentile(95) > o.HistoryPageP95)
+        {
+            errors.Enqueue($"deepest pages p95 {deep.Percentile(95).TotalMilliseconds:0} ms is over the {o.HistoryPageP95.TotalMilliseconds:0} ms budget");
+        }
 
         var detail = $"{o.HistoryMessages:N0} messages, {readers.Length} readers; first 10% of pages {shallow.Summary()}; last 10% (deepest) {deep.Summary()}.{ScenarioSupport.Sample(errors)}";
         return Verdicts.Latency(Name, all, o.HistoryPageP95, errors.Count, detail);

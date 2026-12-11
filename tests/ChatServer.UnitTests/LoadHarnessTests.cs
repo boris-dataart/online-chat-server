@@ -126,4 +126,41 @@ public sealed class LoadHarnessTests
 
         Assert.Equal(["ConnectStorm", "RoomFanout", "PresenceFlip", "HistoryScroll"], ScenarioCatalog.All.Select(s => s.Name));
     }
+
+    [Fact]
+    public void INV04_a_notification_before_its_cause_is_not_clamped_to_zero()
+    {
+        var r = new LatencyRecorder();
+        r.Record(TimeSpan.FromMilliseconds(-500));
+
+        Assert.True(r.Percentile(50) < TimeSpan.Zero);
+    }
+
+    [Fact]
+    public void INV03_a_duplicate_to_one_recipient_does_not_hide_a_loss_to_another()
+    {
+        var a = Guid.NewGuid();
+        var b = Guid.NewGuid();
+        var ledger = new DeliveryLedger();
+
+        Assert.True(ledger.Record(a, 1));
+        Assert.False(ledger.Record(a, 1));
+        Assert.True(ledger.Record(a, 2));
+
+        // Two deliveries in total, as expected in aggregate, but b got nothing.
+        Assert.Equal(1, ledger.Duplicates);
+        Assert.Equal(2, ledger.Missing([(a, 2), (b, 2)]));
+    }
+
+    [Fact]
+    public void INV03_complete_delivery_has_no_missing_messages()
+    {
+        var a = Guid.NewGuid();
+        var ledger = new DeliveryLedger();
+        ledger.Record(a, 1);
+        ledger.Record(a, 2);
+
+        Assert.Equal(0, ledger.Missing([(a, 2)]));
+        Assert.Equal(0, ledger.Duplicates);
+    }
 }

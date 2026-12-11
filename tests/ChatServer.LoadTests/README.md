@@ -12,7 +12,7 @@ A scenario that measures nothing, loses a delivery or exceeds its budget reports
 | `ConnectStorm` | INV-01 | 300 users sign in and open a hub connection **at the same moment**, then hold for `--duration-seconds` | every connection opens, answers a hub call and is still open after the hold; reports sign-in→connected p50/p95 (no latency budget in the spec) |
 | `RoomFanout` | INV-02, INV-03 | 1,000 members in one public room, 300 connected and subscribed; 5 senders post 1 msg/s for `--duration-seconds` | member count is 1,000; every recipient gets every message; send→receive **p95 < 3 s** |
 | `PresenceFlip` | INV-04, INV-30..32 | 20 flippers, each a friend of ~50 connected watchers; offline/online rounds, then online→AFK and AFK→online | every watcher is told every change; change→notification **p95 < 2 s** |
-| `HistoryScroll` | INV-05 | 10,000 messages in one room; 5 readers page back 50 at a time with the `before` cursor to the first message | each message seen exactly once, newest first; page **p95 < 500 ms**, also reported for the deepest 10% of pages |
+| `HistoryScroll` | INV-05 | 10,000 messages in one room; 5 readers page back 50 at a time with the `before` cursor to the first message | each message seen exactly once, newest first; page **p95 < 500 ms**, and the deepest 10% of pages must meet it on their own |
 
 The page budget (500 ms) is a harness choice, not a spec number: spec §3.2 only asks that history stay "usable".
 

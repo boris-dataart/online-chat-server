@@ -18,18 +18,19 @@ and where it is enforced. Details the spec leaves open are written into spec §8
 | INV-04 | Presence changes reach observers within **2 s** (p95). The presence sweep interval must be < 2 s. | §2.7.2, §3.2 | `PresenceOptionsValidator` (Unit `INV04_*`); `PresenceChangedHandler` (Unit/Int `INV04_*`); Load `PresenceFlip`. Observers come from `IPresenceObserverSource` in Social and Rooms (Int `PresenceObserverSourceTests`) |
 | INV-05 | Rooms with **≥ 10,000** messages stay usable. History is read with keyset paging on `(conversation_id, id DESC)`, never `OFFSET`. | §3.2, §3.3 | DB index on `messaging.messages`; `MessageService.HistoryAsync` (Int `INV05_*`); Load `HistoryScroll` |
 
-**Load coverage.** The four scenarios in `tests/ChatServer.LoadTests` run against a live stack (HTTP API plus the `/hubs/chat` hub) and fail the run on a missed target; `--dry-run` only validates the plan and is what CI runs, so **CI does not enforce these budgets**. The harness arithmetic itself (percentiles, pass/fail, option limits) is unit-tested (`LoadHarnessTests`, `INV01_*`..`INV04_*`). Last full run (`docker compose up`, one developer laptop, 2026-12-11), all passed:
+**Load coverage.** The four scenarios in `tests/ChatServer.LoadTests` run against a live stack (HTTP API plus the `/hubs/chat` hub) and fail the run on a missed target; `--dry-run` only validates the plan and is what CI runs, so **CI does not enforce these budgets**. The harness arithmetic itself (percentiles, pass/fail, option limits) is unit-tested (`LoadHarnessTests`: percentiles, verdicts, per-recipient delivery ledger, option limits; the scenario loops themselves are verified by the live run, not by unit tests). Last full run (`docker compose up`, one developer laptop, 2026-12-11), all passed:
 
 | Scenario | Load | p50 | p95 | Target |
 |---|---|---|---|---|
-| `ConnectStorm` (INV-01) | 300 users sign in and connect at once, held 2 min | 1,985 ms sign-in→connected | 2,015 ms | no failed or dropped connection (0 of 300); no latency target in the spec |
-| `RoomFanout` (INV-02, INV-03) | 1,000 members, 300 connected, 5 senders × 1 msg/s for 2 min | 33 ms | 42 ms | p95 < 3 s; 600 messages, 179,400 of 179,400 deliveries |
-| `PresenceFlip` (INV-04) | 20 users × ~50 watchers; 5 offline/online rounds, online→AFK, AFK→online | 951 ms | 998 ms | p95 < 2 s; 12,000 of 12,000 notifications |
-| `HistoryScroll` (INV-05) | 10,000 messages, 5 readers paging 50 at a time | 3 ms per page | 5 ms per page (deepest 10 % of pages: 5 ms) | page p95 < 500 ms (harness choice; the spec only asks for "usable") |
+| `ConnectStorm` (INV-01) | 300 users sign in and connect at once, held 2 min | 2,213 ms sign-in→connected | 2,224 ms | no failed or dropped connection (0 of 300); no latency target in the spec |
+| `RoomFanout` (INV-02, INV-03) | 1,000 members, 300 connected, 5 senders × 1 msg/s for 2 min | 34 ms | 43 ms | p95 < 3 s; 601 messages, 179,699 of 179,699 deliveries, counted per recipient, none lost or duplicated |
+| `PresenceFlip` (INV-04) | 20 users × ~50 watchers; 5 offline/online rounds, online→AFK, AFK→online | 950 ms | 990 ms | p95 < 2 s; 12,000 of 12,000 notifications |
+| `HistoryScroll` (INV-05) | 10,000 messages, 5 readers paging 50 at a time | 3 ms per page | 5 ms per page (deepest 10 % of pages: 4 ms) | page p95 < 500 ms (harness choice; the spec only asks for "usable") |
 
 Notes on what these numbers mean:
 - The presence figure is dominated by the 1 s sweep (`Presence:SweepIntervalMs`), so it sits near 1 s by design; the < 2 s budget leaves about one more sweep of headroom.
-- The AFK flip is timed from the moment the idle threshold elapses, so `--afk-threshold-seconds` must equal the server's `Presence:AfkThresholdSeconds`.
+- `HistoryScroll` also requires the deepest 10 % of pages to meet the budget on their own.
+- The AFK flip is timed from the moment the idle threshold elapses, so `--afk-threshold-seconds` must equal the server's `Presence:AfkThresholdSeconds`; a lower server value makes the run fail (a notification before its cause), a higher one fails on missed notifications.
 - The sign-in figure in `ConnectStorm` is mostly password hashing under 300 simultaneous sign-ins.
 - Not measured: several tabs per user, attachments, DMs, and a long soak.
 
