@@ -6,7 +6,7 @@ import { PresenceBadge } from '../features/presence/PresenceBadge';
 import { useWatchedPresence } from '../features/presence/PresenceProvider';
 import { CreateRoomDialog } from '../features/rooms/CreateRoomDialog';
 import { useRooms } from '../features/rooms/RoomsProvider';
-import { UnreadBadge } from '../features/unread/UnreadBadge';
+import { UnreadBadge, unreadLabel } from '../features/unread/UnreadBadge';
 import { useUnread } from '../features/unread/UnreadProvider';
 import { Button } from '../ui/Button';
 import { ListStatus } from '../ui/ListStatus';
@@ -171,6 +171,13 @@ export function Sidebar() {
   const foldedContacts = <T extends { userId: string }>(list: T[], render: (item: T) => ReactNode) =>
     keptWhenFolded(list, (c) => c.userId === activeUserId, (c) => unread.countForUser(c.userId), render);
 
+  // With the list collapsed to a rail no name is visible, so the rail's button carries the total (spec §2.7.1, §4.4).
+  const totalUnread =
+    rooms.reduce((sum, r) => sum + unread.countForRoom(r.id), 0) +
+    friends.reduce((sum, f) => sum + unread.countForUser(f.userId), 0) +
+    former.reduce((sum, c) => sum + unread.countForUser(c.userId), 0);
+  const expandLabel = totalUnread > 0 ? `Expand rooms and contacts, ${unreadLabel(totalUnread)}` : 'Expand rooms and contacts';
+
   function toggle() {
     setCollapsed((value) => {
       writeCollapsed(!value);
@@ -196,12 +203,18 @@ export function Sidebar() {
           className={styles.railButton}
           aria-expanded={!collapsed}
           aria-controls={contentId}
-          aria-label={collapsed ? 'Expand rooms and contacts' : 'Collapse rooms and contacts'}
+          aria-label={collapsed ? expandLabel : 'Collapse rooms and contacts'}
           title={collapsed ? 'Expand' : 'Collapse'}
           onClick={toggle}
         >
           {collapsed ? '»' : '«'}
         </button>
+        {collapsed && totalUnread > 0 ? (
+          // Under the button rather than on it, so "100+" never hides the »; the button's name carries the count.
+          <span className={styles.railUnread} aria-hidden="true">
+            <UnreadBadge count={totalUnread} />
+          </span>
+        ) : null}
       </div>
       <div id={contentId} hidden={collapsed} className={styles.sidebarScroll}>
         <h2 className={styles.sectionTitle}>Rooms</h2>

@@ -109,6 +109,46 @@ describe('Sidebar', () => {
     expect(within(sidebar).queryByRole('link', { name: /erin/ })).not.toBeInTheDocument();
   });
 
+  it('INV83_the_collapsed_rail_shows_the_total_unread_on_its_expand_button', async () => {
+    // Spec §2.7.1, §4.4: with the list collapsed to a rail no name is visible, so the rail itself says there is something new.
+    window.localStorage.setItem('chat.sidebar.collapsed', '1');
+    const api = setup();
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-dave', 'dave')]);
+    api.messaging.unread.mockResolvedValue({
+      conversations: [
+        { conversationId: 'c-r-2', count: 3, kind: 'room', roomId: 'r-2', otherUserId: null },
+        { conversationId: 'c-direct-u-bob', count: 4, kind: 'direct', roomId: null, otherUserId: 'u-bob' },
+        { conversationId: 'c-direct-u-dave', count: 1, kind: 'direct', roomId: null, otherUserId: 'u-dave' },
+      ],
+    });
+    renderApp(api, '/');
+    const sidebar = await sidebarOf();
+
+    await within(sidebar).findByRole('button', { name: 'Expand rooms and contacts, 8 unread messages' });
+    expect(sidebar.querySelector('[class*="railUnread"]')).toHaveTextContent(/^8$/);
+  });
+
+  it('INV83_the_collapsed_rail_says_100_plus_at_the_cap_and_nothing_without_unread', async () => {
+    window.localStorage.setItem('chat.sidebar.collapsed', '1');
+    const api = setup();
+    api.messaging.unread.mockResolvedValue({
+      conversations: [
+        { conversationId: 'c-r-2', count: 100, kind: 'room', roomId: 'r-2', otherUserId: null },
+        { conversationId: 'c-direct-u-bob', count: 4, kind: 'direct', roomId: null, otherUserId: 'u-bob' },
+      ],
+    });
+    const { unmount } = renderApp(api, '/');
+    const capped = await sidebarOf();
+    await within(capped).findByRole('button', { name: 'Expand rooms and contacts, 100 or more unread messages' });
+    expect(capped.querySelector('[class*="railUnread"]')).toHaveTextContent(/^100\+$/);
+    unmount();
+
+    renderApp(setup(), '/');
+    const quiet = await sidebarOf();
+    await within(quiet).findByRole('button', { name: 'Expand rooms and contacts' });
+    expect(quiet.querySelector('[class*="railUnread"]')).toBeNull();
+  });
+
   it('manual_toggle_applies_only_while_a_room_is_open', async () => {
     const user = userEvent.setup();
     renderApp(setup(), '/rooms/r-1');
