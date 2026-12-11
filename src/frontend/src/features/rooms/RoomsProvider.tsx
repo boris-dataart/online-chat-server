@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { useApi } from '../../api/client';
 import { describeError } from '../../api/errors';
 import type { InvitationView, RoomView } from '../../api/rooms';
-import { useAutoRefresh } from '../../data/useAutoRefresh';
+import { useAutoRefresh, type RefreshPush } from '../../data/useAutoRefresh';
 
 interface RoomsValue {
   /** Rooms I belong to, public and private, sorted by name by the server. */
@@ -17,6 +17,9 @@ interface RoomsValue {
 }
 
 const RoomsContext = createContext<RoomsValue | null>(null);
+
+/** My rooms and invitations change with membership, role, ban and invitation pushes (ADR-0022). */
+const Pushes: readonly RefreshPush[] = [{ event: 'RoomAccessChanged' }, { event: 'InvitationsChanged' }];
 
 /** My rooms and invitation inbox, refreshed after mutations, on focus, on reconnect and on a timer (ADR-0017). */
 export function RoomsProvider({ children }: { children: ReactNode }) {
@@ -40,7 +43,7 @@ export function RoomsProvider({ children }: { children: ReactNode }) {
     }
   }, [api]);
 
-  useAutoRefresh(refresh);
+  useAutoRefresh(refresh, { pushes: Pushes });
 
   const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
   return <RoomsContext.Provider value={value}>{children}</RoomsContext.Provider>;

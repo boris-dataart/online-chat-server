@@ -28,7 +28,7 @@ function PrivateInvitations({ room, myId, onChanged }: TabProps) {
   const { rooms } = useApi();
   const load = useCallback(() => rooms.roomInvitations(room.id), [rooms, room.id]);
   const { state, reload } = useLoad(load);
-  useAutoRefresh(async () => reload(), { immediate: false });
+  useAutoRefresh(async () => reload(), { immediate: false, pushes: [{ event: 'InvitationsChanged', roomId: room.id }] });
   const [error, setError] = useState<string>();
   const [busyId, setBusyId] = useState<string | null>(null);
 

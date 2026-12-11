@@ -107,6 +107,44 @@ public sealed class MessagingPostCommitCancellationTests(ChatServerFixture fx)
         Assert.Equal(sent.Id, (await World.NextAsync(moved, Limits.MessageDeliveryBudget)).GetProperty("lastReadMessageId").GetInt64());
     }
 
+    [Fact]
+    public async Task INV68_removing_a_member_cancelled_after_commit_still_pushes_RoomAccessChanged()
+    {
+        using var cts = new CancellationTokenSource();
+        using var factory = CancelAt(cts, publishing: null, pushing: "RoomAccessChanged");
+        var world = new World(fx, factory);
+        var owner = await world.UserAsync();
+        var kicked = await world.UserAsync();
+        var roomId = await world.CreateRoomAsync(owner);
+        await world.AddRoomMemberAsync(roomId, kicked);
+        await using var connection = world.Connect(kicked);
+        var pushed = Subscribe.To(connection, "RoomAccessChanged");
+        await connection.StartAsync(Ct);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => owner.Http.DeleteAsync(new Uri($"/api/rooms/{roomId}/members/{kicked.Id}", UriKind.Relative), cts.Token));
+
+        Assert.Equal(roomId, (await World.NextAsync(pushed, Limits.MessageDeliveryBudget)).GetProperty("roomId").GetGuid());
+    }
+
+    [Fact]
+    public async Task INV41_sending_a_friend_request_cancelled_after_commit_still_pushes_FriendRequestsChanged()
+    {
+        using var cts = new CancellationTokenSource();
+        using var factory = CancelAt(cts, publishing: null, pushing: "FriendRequestsChanged");
+        var world = new World(fx, factory);
+        var alice = await world.UserAsync();
+        var bob = await world.UserAsync();
+        await using var connection = world.Connect(bob);
+        var pushed = Subscribe.To(connection, "FriendRequestsChanged");
+        await connection.StartAsync(Ct);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => alice.Http.PostAsJsonAsync(new Uri("/api/social/friend-requests", UriKind.Relative), new { userId = bob.Id }, cts.Token));
+
+        await World.NextAsync(pushed, Limits.MessageDeliveryBudget);
+    }
+
     // --- helpers --------------------------------------------------------------------------------
 
     private WebApplicationFactory<Program> CancelAt(CancellationTokenSource cts, Type? publishing, string? pushing)
@@ -204,8 +242,15 @@ public sealed class MessagingPostCommitCancellationTests(ChatServerFixture fx)
             await inner.ToUserAsync(userId, eventName, payload, cancellationToken);
         }
 
-        public Task ToUsersAsync(IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken)
-            => inner.ToUsersAsync(userIds, eventName, payload, cancellationToken);
+        public async Task ToUsersAsync(IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken)
+        {
+            if (eventName == on)
+            {
+                await DisconnectAsync(cts, http);
+            }
+
+            await inner.ToUsersAsync(userIds, eventName, payload, cancellationToken);
+        }
 
         public async Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken)
         {

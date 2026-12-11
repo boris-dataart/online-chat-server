@@ -26,3 +26,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0019](0019-web-client-narrow-viewports-and-connection-status.md) | Web client on narrow screens: room drawer, rail default, connection banner, honest load states, dependency-free emoji picker | Accepted |
 | [0020](0020-accepted-trade-offs.md) | Accepted trade-offs of the first release (the Known gaps that are deliberate, with reopen conditions) | Accepted |
 | [0021](0021-read-marker-push.md) | Push read-marker moves to the reader's own user group (supersedes the read-marker part of 0018) | Accepted |
+| [0022](0022-membership-and-contacts-push.md) | Push room-access, invitation and friend-request changes as "re-read" hints (supersedes the no-push part of 0017) | Accepted |

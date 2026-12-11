@@ -28,6 +28,7 @@ internal sealed class SocialService(
     IUserDirectory users,
     IPresenceTracker presence,
     ModuleOutbox<SocialDbContext> outbox,
+    SocialPushes pushes,
     TimeProvider clock)
 {
     private static Error UserNotFound => new NotFoundError("social.user_not_found", "User not found.");
@@ -79,6 +80,7 @@ internal sealed class SocialService(
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
 
+        await pushes.ContactsChangedAsync(from, to);
         var me = await users.FindByIdAsync(from, ct);
         return Result.Ok(new FriendRequestView(
             request.Id, from.Value, me?.Username ?? string.Empty, to.Value, target.Username, request.Message, request.CreatedAt));
@@ -140,6 +142,8 @@ internal sealed class SocialService(
 
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        await pushes.ContactsChangedAsync(me, other);
         return Result.Ok();
     }
 
@@ -184,6 +188,7 @@ internal sealed class SocialService(
         await tx.CommitAsync(ct);
 
         await outbox.DispatchAsync();
+        await pushes.ContactsChangedAsync(me, other);
         return Result.Ok();
     }
 
@@ -205,6 +210,7 @@ internal sealed class SocialService(
 
         var friendshipEnded = false;
         var newlyBanned = false;
+        var requestsDropped = 0;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             await LockPairAsync(banner, banned, ct);
@@ -222,7 +228,7 @@ internal sealed class SocialService(
 
             var (low, high) = Friendship.Canonical(banner.Value, banned.Value);
             friendshipEnded = await db.Friendships.Where(f => f.UserLowId == low && f.UserHighId == high).ExecuteDeleteAsync(ct) > 0;
-            await db.FriendRequests
+            requestsDropped = await db.FriendRequests
                 .Where(r => (r.FromUserId == banner.Value && r.ToUserId == banned.Value)
                          || (r.FromUserId == banned.Value && r.ToUserId == banner.Value))
                 .ExecuteDeleteAsync(ct);
@@ -241,6 +247,16 @@ internal sealed class SocialService(
         }
 
         await outbox.DispatchAsync();
+
+        // The banner always sees the ban list change. The banned user is told only of what they can already see
+        // (a friendship that ended, a request that vanished); a bare ban must stay invisible to them, or the push
+        // would reveal who banned them and when (spec §2.3.5, §8.2).
+        await pushes.ContactsChangedAsync(banner);
+        if (friendshipEnded || requestsDropped > 0)
+        {
+            await pushes.ContactsChangedAsync(banned);
+        }
+
         return Result.Ok();
     }
 
@@ -248,9 +264,13 @@ internal sealed class SocialService(
     public async Task<Result<Unit>> UnbanAsync(UserId banner, UserId banned, CancellationToken ct)
     {
         var removed = await db.UserBans.Where(b => b.BannerId == banner.Value && b.BannedId == banned.Value).ExecuteDeleteAsync(ct);
-        return removed == 0
-            ? Result.Fail<Unit>(new NotFoundError("social.ban_not_found", "You have not banned this user."))
-            : Result.Ok();
+        if (removed == 0)
+        {
+            return Result.Fail<Unit>(new NotFoundError("social.ban_not_found", "You have not banned this user."));
+        }
+
+        await pushes.ContactsChangedAsync(banner); // lifting a ban restores nothing for the other user (spec §8.2)
+        return Result.Ok();
     }
 
     public async Task<IReadOnlyList<BanView>> ListBansAsync(UserId banner, CancellationToken ct)
@@ -266,9 +286,16 @@ internal sealed class SocialService(
     }
 
     private async Task<Result<Unit>> DeleteRequestAsync(System.Linq.Expressions.Expression<Func<FriendRequest, bool>> predicate, CancellationToken ct)
-        => await db.FriendRequests.Where(predicate).ExecuteDeleteAsync(ct) == 0
-            ? Result.Fail<Unit>(RequestNotFound)
-            : Result.Ok();
+    {
+        var request = await db.FriendRequests.AsNoTracking().Where(predicate).Select(r => new { r.FromUserId, r.ToUserId }).SingleOrDefaultAsync(ct);
+        if (request is null || await db.FriendRequests.Where(predicate).ExecuteDeleteAsync(ct) == 0)
+        {
+            return Result.Fail<Unit>(RequestNotFound);
+        }
+
+        await pushes.ContactsChangedAsync(new UserId(request.FromUserId), new UserId(request.ToUserId));
+        return Result.Ok();
+    }
 
     private async Task<PairState> ReadStateAsync(UserId a, UserId b, CancellationToken ct)
     {
