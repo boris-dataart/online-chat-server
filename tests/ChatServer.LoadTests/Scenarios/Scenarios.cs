@@ -13,8 +13,10 @@ namespace ChatServer.LoadTests.Scenarios;
 internal static class ScenarioCatalog
 {
     public static IReadOnlyList<IScenario> All { get; } =
-        [new ConnectStormScenario(), new RoomFanoutScenario(), new PresenceFlipScenario(), new PresenceWaveScenario(), new HistoryScrollScenario()];
+        [new ConnectStormScenario(), new RoomFanoutScenario(), new RoomUnreadFanoutScenario(), new PresenceFlipScenario(), new PresenceWaveScenario(), new HistoryScrollScenario()];
 }
+
+internal sealed record FilledRoom(LoadUser[] Users, Guid RoomId, Guid ConversationId, string? Error);
 
 internal static class ScenarioSupport
 {
@@ -34,6 +36,35 @@ internal static class ScenarioSupport
             {
             }
         });
+    }
+
+    /// <summary>
+    /// A public room filled to <see cref="LoadTestOptions.RoomParticipants"/> members (the first <paramref name="signedIn"/> users are signed in),
+    /// with its conversation. <c>Error</c> is set when the room does not reach the requested size (INV-02).
+    /// </summary>
+    public static async Task<FilledRoom> FillRoomAsync(LoadApi api, LoadTestOptions o, string runId, string tag, int signedIn, string scenario, CancellationToken ct)
+    {
+        Log(scenario, $"registering {o.RoomParticipants} users");
+        var users = await api.RegisterManyAsync(runId, tag, o.RoomParticipants, ct);
+        await api.SignInManyAsync(users[..Math.Min(signedIn, users.Length)], ct);
+        var owner = users[0];
+        var room = await api.SendJsonAsync(HttpMethod.Post, "/api/rooms", owner, new { name = $"lt-{runId}-{scenario.ToLowerInvariant()}", description = "load test", visibility = "public" }, ct);
+        var roomId = room.GetProperty("id").GetGuid();
+
+        Log(scenario, $"joining {users.Length - 1} members");
+        await Parallel.ForEachAsync(users.Skip(1), new ParallelOptions { MaxDegreeOfParallelism = 32, CancellationToken = ct }, async (u, token) =>
+        {
+            if (u.Cookie is null)
+            {
+                await api.SignInAsync(u, token);
+            }
+
+            await api.SendJsonAsync(HttpMethod.Post, $"/api/rooms/{roomId}/join", u, null, token);
+        });
+
+        var members = (await api.SendJsonAsync(HttpMethod.Get, $"/api/rooms/{roomId}", owner, null, ct)).GetProperty("memberCount").GetInt32();
+        var conversationId = (await api.SendJsonAsync(HttpMethod.Put, $"/api/messaging/rooms/{roomId}/conversation", owner, null, ct)).GetProperty("id").GetGuid();
+        return new FilledRoom(users, roomId, conversationId, members == o.RoomParticipants ? null : $"room has {members} members, expected {o.RoomParticipants} (INV-02).");
     }
 
     public static string Sample(ConcurrentQueue<string> errors) => errors.IsEmpty ? string.Empty : $" first error: {errors.First()}";
@@ -129,35 +160,16 @@ internal sealed class RoomFanoutScenario : IScenario
     {
         using var api = new LoadApi(o.BaseUrl);
         var runId = LoadApi.NewRunId();
-        ScenarioSupport.Log(Name, $"registering {o.RoomParticipants} users");
-        var users = await api.RegisterManyAsync(runId, "f", o.RoomParticipants, ct);
+        var filled = await ScenarioSupport.FillRoomAsync(api, o, runId, "f", Math.Min(o.ConcurrentUsers, o.RoomParticipants), Name, ct);
+        if (filled.Error is { } problem)
+        {
+            return new ScenarioResult(Name, Outcome.Failed, problem);
+        }
+
+        var (users, _, conversationId, _) = filled;
         var connectedCount = Math.Min(o.ConcurrentUsers, users.Length);
         var senders = Math.Min(o.Senders, connectedCount);
         var connectedUsers = users[..connectedCount];
-
-        await api.SignInManyAsync(connectedUsers, ct);
-        var owner = users[0];
-        var room = await api.SendJsonAsync(HttpMethod.Post, "/api/rooms", owner, new { name = $"lt-{runId}-fanout", description = "load test", visibility = "public" }, ct);
-        var roomId = room.GetProperty("id").GetGuid();
-
-        ScenarioSupport.Log(Name, $"joining {users.Length - 1} members");
-        await Parallel.ForEachAsync(users.Skip(1), new ParallelOptions { MaxDegreeOfParallelism = 32, CancellationToken = ct }, async (u, token) =>
-        {
-            if (u.Cookie is null)
-            {
-                await api.SignInAsync(u, token);
-            }
-
-            await api.SendJsonAsync(HttpMethod.Post, $"/api/rooms/{roomId}/join", u, null, token);
-        });
-
-        var members = (await api.SendJsonAsync(HttpMethod.Get, $"/api/rooms/{roomId}", owner, null, ct)).GetProperty("memberCount").GetInt32();
-        if (members != o.RoomParticipants)
-        {
-            return new ScenarioResult(Name, Outcome.Failed, $"room has {members} members, expected {o.RoomParticipants} (INV-02).");
-        }
-
-        var conversationId = (await api.SendJsonAsync(HttpMethod.Put, $"/api/messaging/rooms/{roomId}/conversation", owner, null, ct)).GetProperty("id").GetGuid();
 
         var latency = new LatencyRecorder();
         var errors = new ConcurrentQueue<string>();
@@ -254,6 +266,181 @@ internal sealed class RoomFanoutScenario : IScenario
             var duplicates = ledger.Duplicates;
             var failures = errors.Count + (lost > 0 ? 1 : 0) + (duplicates > 0 ? 1 : 0);
             var detail = $"{sent:N0} messages × {connectedCount - 1} recipients = {expected:N0} expected, {got:N0} delivered, {lost:N0} lost, {duplicates:N0} duplicated, {errors.Count} send errors.{ScenarioSupport.Sample(errors)}";
+            return Verdicts.Latency(Name, latency, o.MessageDeliveryP95, failures, detail);
+        }
+        finally
+        {
+            await ScenarioSupport.DisposeAllAsync(connections);
+        }
+    }
+}
+
+/// <summary>
+/// Issue #21 / ADR-0032. Members who are not viewing a full room are told with one coalesced <c>UnreadChanged</c> per batch window,
+/// not one push per message. A few members who do view the room (subscribed to its conversation) must get none.
+/// </summary>
+internal sealed class RoomUnreadFanoutScenario : IScenario
+{
+    /// <summary>Connected members that join the conversation group, as if the room were open in their tab. They must receive no push.</summary>
+    private const int Viewers = 5;
+
+    /// <summary>The server's batch window (about 1 s, plus a 250 ms tick). One push per member per window, so the run allows this many per second, with slack.</summary>
+    private const double MaxPushesPerSecond = 1.0;
+
+    public string Name => "RoomUnreadFanout";
+
+    public string Guards => "INV-02, INV-03, INV-83";
+
+    public string Describe(LoadTestOptions o)
+        => $"Public room filled to {o.RoomParticipants} members ({Math.Min(o.ConcurrentUsers, o.RoomParticipants)} connected, {Viewers} of them viewing the room); " +
+           $"{o.Senders} senders post 1 msg/s for {o.Duration}; every non-viewing member must get an UnreadChanged push within p95 < {o.MessageDeliveryP95.TotalSeconds:0.#} s of " +
+           $"the oldest message it has not been told about, at most one push per second each, none to viewers. Server CPU is not measured here (see the README).";
+
+    public async Task<ScenarioResult> RunAsync(LoadTestOptions o, CancellationToken ct)
+    {
+        using var api = new LoadApi(o.BaseUrl);
+        var runId = LoadApi.NewRunId();
+        var filled = await ScenarioSupport.FillRoomAsync(api, o, runId, "u", Math.Min(o.ConcurrentUsers, o.RoomParticipants), Name, ct);
+        if (filled.Error is { } problem)
+        {
+            return new ScenarioResult(Name, Outcome.Failed, problem);
+        }
+
+        var (users, _, conversationId, _) = filled;
+        var connectedCount = Math.Min(o.ConcurrentUsers, users.Length);
+        var senders = Math.Min(o.Senders, connectedCount - Viewers);
+        var connectedUsers = users[..connectedCount];
+        var viewerUsers = connectedUsers[^Viewers..];
+        var listeners = connectedUsers[..^Viewers];
+
+        var latency = new LatencyRecorder();
+        var errors = new ConcurrentQueue<string>();
+        var viewerPushes = 0L;
+        // Per listener (by index): pushes received, when the oldest message it has not been pushed about was sent (0 = none
+        // outstanding), and when its last push arrived.
+        var pushes = new int[listeners.Length];
+        var outstanding = new long[listeners.Length];
+        var lastPushAt = new long[listeners.Length];
+        var connections = new List<HubConnection>(connectedCount);
+
+        for (var i = 0; i < listeners.Length; i++)
+        {
+            var hub = api.BuildHub(listeners[i]);
+            var slot = i;
+            hub.On<JsonElement>("UnreadChanged", _ =>
+            {
+                var arrived = Stopwatch.GetTimestamp();
+                Interlocked.Increment(ref pushes[slot]);
+                Interlocked.Exchange(ref lastPushAt[slot], arrived);
+                var oldest = Interlocked.Exchange(ref outstanding[slot], 0);
+                if (oldest != 0)
+                {
+                    latency.Record(Stopwatch.GetElapsedTime(oldest, arrived));
+                }
+            });
+            connections.Add(hub);
+        }
+
+        foreach (var user in viewerUsers)
+        {
+            var hub = api.BuildHub(user);
+            hub.On<JsonElement>("UnreadChanged", _ => Interlocked.Increment(ref viewerPushes));
+            connections.Add(hub);
+        }
+
+        try
+        {
+            ScenarioSupport.Log(Name, $"connecting {connectedCount} users, {Viewers} subscribing to the conversation");
+            await Parallel.ForEachAsync(connections.Zip(listeners.Concat(viewerUsers)), new ParallelOptions { MaxDegreeOfParallelism = 64, CancellationToken = ct }, async (pair, token) =>
+            {
+                try
+                {
+                    await pair.First.StartAsync(token);
+                    if (viewerUsers.Contains(pair.Second))
+                    {
+                        await pair.First.InvokeAsync("JoinConversation", conversationId, token);
+                    }
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    errors.Enqueue($"{pair.Second.Username}: connect {ex.GetType().Name} {ex.Message}");
+                }
+            });
+
+            if (!errors.IsEmpty)
+            {
+                return new ScenarioResult(Name, Outcome.Failed, $"{errors.Count} users could not connect.{ScenarioSupport.Sample(errors)}");
+            }
+
+            ScenarioSupport.Log(Name, $"{senders} senders posting for {o.Duration}");
+            var sent = 0L;
+            var deadline = Stopwatch.GetTimestamp() + (long)(o.Duration.TotalSeconds * Stopwatch.Frequency);
+            await Task.WhenAll(listeners.Take(senders).Select(async (sender, slot) =>
+            {
+                await Task.Delay(TimeSpan.FromMilliseconds(slot * 1000.0 / senders), ct);
+                while (Stopwatch.GetTimestamp() < deadline && !ct.IsCancellationRequested)
+                {
+                    var tick = Stopwatch.GetTimestamp();
+                    try
+                    {
+                        // Mark the oldest unannounced message for every listener before the request, so the push can never beat its own marker.
+                        for (var i = 0; i < outstanding.Length; i++)
+                        {
+                            Interlocked.CompareExchange(ref outstanding[i], tick, 0);
+                        }
+
+
+                        await api.SendJsonAsync(HttpMethod.Post, $"/api/messaging/conversations/{conversationId}/messages", sender,
+                            new { conversationId, text = DeliveryMarker.Format(tick) }, ct);
+                        Interlocked.Increment(ref sent);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        errors.Enqueue($"{sender.Username}: send {ex.Message}");
+                    }
+
+                    var wait = TimeSpan.FromSeconds(1) - ScenarioSupport.Since(tick);
+                    if (wait > TimeSpan.Zero)
+                    {
+                        await Task.Delay(wait, ct);
+                    }
+                }
+            }));
+
+            // A push that was late for an earlier message can clear the mark of the last one, so a lost final push would go unseen.
+            // Let every window flush, then send one more message in a fresh window: every listener must be pushed after it.
+            await Task.Delay(TimeSpan.FromSeconds(3), ct);
+            var finalStarted = Stopwatch.GetTimestamp();
+            try
+            {
+                await api.SendJsonAsync(HttpMethod.Post, $"/api/messaging/conversations/{conversationId}/messages", listeners[0],
+                    new { conversationId, text = DeliveryMarker.Format(finalStarted) }, ct);
+                Interlocked.Increment(ref sent);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                errors.Enqueue($"{listeners[0].Username}: final send {ex.Message}");
+            }
+
+            var grace = Stopwatch.GetTimestamp();
+            while (lastPushAt.Any(t => t < finalStarted) && ScenarioSupport.Since(grace) < TimeSpan.FromSeconds(15))
+            {
+                await Task.Delay(100, ct);
+            }
+
+            var never = outstanding.Count(v => v != 0);
+            var behind = lastPushAt.Count(t => t < finalStarted);
+            var allowed = (int)Math.Ceiling(o.Duration.TotalSeconds * MaxPushesPerSecond) + 3;
+            var busiest = pushes.Max();
+            var silent = pushes.Count(n => n == 0);
+            var viewerTotal = Interlocked.Read(ref viewerPushes);
+            var failures = errors.Count
+                + (never > 0 || behind > 0 ? 1 : 0)
+                + (silent > 0 ? 1 : 0)
+                + (busiest > allowed ? 1 : 0)
+                + (viewerTotal > 0 ? 1 : 0);
+            var detail = $"{sent:N0} messages, {listeners.Length} listeners got {pushes.Sum():N0} pushes in all (busiest {busiest}, limit {allowed}; one push per message would be {sent:N0} each), " +
+                         $"{silent} never pushed, {never} still waiting and {behind} not pushed after a final message sent once every window had flushed, {viewerTotal} pushes to {Viewers} viewers (must be 0), {errors.Count} errors.{ScenarioSupport.Sample(errors)}";
             return Verdicts.Latency(Name, latency, o.MessageDeliveryP95, failures, detail);
         }
         finally

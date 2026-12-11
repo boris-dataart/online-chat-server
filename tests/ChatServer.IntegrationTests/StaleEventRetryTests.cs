@@ -125,6 +125,8 @@ public sealed class StaleEventRetryTests(ChatServerFixture fx)
 
         public Task ToUsersAsync(IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken) => Task.CompletedTask;
 
+        public Task ToUsersNotInConversationAsync(ConversationId conversationId, IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 }

@@ -3,7 +3,8 @@
  * Features subscribe through `HubManager.subscribe` / `useHubEvent`. Membership, role, ban, invitation and
  * friend-request changes are pushed only as "re-read" hints (`RoomAccessChanged`, `InvitationsChanged`,
  * `FriendRequestsChanged`, ADR-0022); the data stores still refetch on focus, reconnect and a timer (ADR-0017), which
- * repairs a lost push. `ReadMarkerMoved` goes to the reader's own user group only (ADR-0021).
+ * repairs a lost push. `ReadMarkerMoved` goes to the reader's own user group only (ADR-0021). `UnreadChanged` is a coalesced "re-read unread" hint for room members who
+ * are not viewing the room (ADR-0032).
  */
 export const HubMethods = {
   reportActivity: 'ReportActivity',
@@ -17,6 +18,7 @@ export const HubEvents = {
   messageDeleted: 'MessageDeleted',
   messageNotification: 'MessageNotification',
   readMarkerMoved: 'ReadMarkerMoved',
+  unreadChanged: 'UnreadChanged',
   roomAccessChanged: 'RoomAccessChanged',
   invitationsChanged: 'InvitationsChanged',
   friendRequestsChanged: 'FriendRequestsChanged',
@@ -56,6 +58,11 @@ export interface HubEventPayloads {
   MessageNotification: { conversationId: string; messageId: number; authorId: string };
   /** The user's read marker moved forward in another tab, browser or device (or this one). Sent to that user only. */
   ReadMarkerMoved: { conversationId: string; lastReadMessageId: number };
+  /**
+   * A room I am a member of, and am not looking at, has new messages: re-read unread counts (ADR-0032). One per batch window
+   * (about a second) per room, never one per message, and never carries a count.
+   */
+  UnreadChanged: { conversationId: string };
   /** My membership, role or ban in a room changed, or (for an owner or admin) the room's member list did. Says only "re-read" (ADR-0022). */
   RoomAccessChanged: { roomId: string };
   /** An invitation addressed to me, or (for an owner or admin) one of the room's pending invitations, changed. */

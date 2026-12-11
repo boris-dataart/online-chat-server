@@ -14,6 +14,13 @@ public interface IRealtimeNotifier
     /// <summary>Every open tab of several users, e.g. presence fan-out to friends and co-members.</summary>
     Task ToUsersAsync(IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Every open tab of the given users, except the tabs that are subscribed to <paramref name="conversationId"/> (they are
+    /// looking at it and are told through the conversation group). A user's other tabs and devices still get it.
+    /// </summary>
+    Task ToUsersNotInConversationAsync(
+        ConversationId conversationId, IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken);
+
     /// <summary>Everyone currently subscribed to a conversation (group <c>conversation:{id}</c>).</summary>
     Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken);
 

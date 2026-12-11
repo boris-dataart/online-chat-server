@@ -2,12 +2,13 @@ import { useEffect, useRef } from 'react';
 import { useOnHubConnected, useRealtime } from '../realtime/RealtimeProvider';
 
 /**
- * A hub push that means "re-read this list" (ADR-0022). With `roomId` only pushes about that room count; the payload
+ * A hub push that means "re-read this list" (ADR-0022, ADR-0032). With `roomId` only pushes about that room count; the payload
  * says nothing else, so the refetch is the truth.
  */
 export type RefreshPush =
   | { event: 'RoomAccessChanged' | 'InvitationsChanged'; roomId?: string }
-  | { event: 'FriendRequestsChanged' };
+  | { event: 'FriendRequestsChanged' }
+  | { event: 'UnreadChanged' };
 
 /** Pushes that arrive within this window of the first one are folded into a single refetch (ADR-0022). */
 export const PushCoalesceMs = 250;
@@ -80,8 +81,8 @@ export function useAutoRefresh(
     };
     const unsubscribers = pushKey.split('|').map((entry) => {
       const [event, roomId] = entry.split(':') as [RefreshPush['event'], string];
-      return manager.subscribe(event, (payload: { roomId?: string }) => {
-        if (roomId !== '' && payload.roomId !== roomId) return;
+      return manager.subscribe(event, (payload: { roomId?: string } | { conversationId: string }) => {
+        if (roomId !== '' && !('roomId' in payload && payload.roomId === roomId)) return;
         schedule();
       });
     });
