@@ -97,6 +97,13 @@ More detail: [C4 diagrams](docs/architecture/README.md) · [decisions (ADRs)](do
 > The session cookie is always `Secure`. It works on `http://localhost` in Chrome and Firefox; any other host needs HTTPS in front of the `web` container.
 
 <details>
+<summary><b>🔌 Hub origin</b></summary>
+
+The realtime hub accepts browser connections only from the origin in `HUB_ALLOWED_ORIGIN` (default `http://localhost:8081`, following `WEB_HTTP_PORT`), so a page on another port or sub-domain cannot use your session ([ADR-0035](docs/adr/0035-hub-origin-allow-list.md)). When the chat is served under its own host name, set it to that address, together with `EMAIL_PUBLIC_BASE_URL`. Open the stock stack as `localhost`, not `127.0.0.1`.
+
+</details>
+
+<details>
 <summary><b>🚦 Rate limits</b></summary>
 
 Sign-in, register, password reset, password change and account delete are limited per client IP (`RateLimiting:*`, defaults in `docker-compose.yml`, documented in `.env.example`). The request over the limit gets `429` with `Retry-After`.
@@ -152,7 +159,7 @@ CI (`.github/workflows/ci.yml`) runs all of the above plus a compose smoke test.
 ## 💻 Frontend development
 
 ```bash
-docker compose up --build chatserver        # API and hub on :8080
+HUB_ALLOWED_ORIGIN=http://localhost:5173 docker compose up --build chatserver   # API and hub on :8080, hub open to Vite
 cd src/frontend && npm ci && npm run dev    # http://localhost:5173, proxies to :8080
 ```
 

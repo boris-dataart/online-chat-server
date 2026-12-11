@@ -2,7 +2,8 @@
 # INV-90: `docker compose up` from the repo root works with no .env. This is the single definition of the
 # `compose-smoke` CI job; run it locally when compose, a Dockerfile, nginx.conf, configuration defaults or a
 # module schema changed. A local .env is moved aside for the run and restored afterwards.
-# Probes: reset email via Mailpit, Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101,
+# Probes: reset email via Mailpit, Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101
+# from the web client's Origin and 403 from another,
 # custom header on non-JSON POSTs), six schemas.
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -70,12 +71,19 @@ token=$(curl --fail --silent --show-error -b "$jar" -X POST "http://localhost:80
   | sed -n 's/.*"connectionToken":"\([^"]*\)".*/\1/p')
 test -n "$token" || fail "signed-in negotiate returned no connectionToken"
 # curl never completes a WebSocket session, so it ends on --max-time; the status line is already written.
-ws=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 -b "$jar" \
-  -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
-  -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://localhost:8081/hubs/chat?id=$token" || true)
+upgrade() {
+  curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 -b "$jar" -H "Origin: $1" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://localhost:8081/hubs/chat?id=$token" || true
+}
+# INV-24, ADR-0035: nginx passes Origin on, and Host refuses a handshake from another origin of the same site (#48).
+# The refusal comes first: it happens before the connection token is used, so the same token still opens below.
+foreign=$(upgrade 'http://localhost:9000')
+test "$foreign" = "403" || fail "WebSocket upgrade from a foreign Origin answered $foreign, expected 403"
+ws=$(upgrade 'http://localhost:8081')
 rm -f "$jar"
 test "$ws" = "101" || fail "WebSocket upgrade answered $ws, expected 101"
-ok "WebSocket upgrade through the proxy (101)"
+ok "WebSocket upgrade through the proxy (101 from the web client's origin, 403 from another)"
 
 # INV-24, ADR-0033: a POST that is not JSON needs `X-Requested-With: chat-web`, and nginx must pass it on. A form posted without it
 # (what another port of the same site could send with the cookie) is refused and changes nothing; with it, join, accept and sign-out work.
