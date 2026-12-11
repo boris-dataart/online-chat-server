@@ -610,6 +610,7 @@ Where sections 1–7 are silent, these details apply. They fill gaps only: none 
 
 - Owners and admins may grant admin. An admin may remove admin status from another admin, never from themselves and never from the owner. Only the owner removes an admin from the room.
 - Any member of a private room may invite. Invitations do not count toward the 1,000-participant limit, and a room ban outranks an invitation.
+- Only the owner may change the room settings (name, description, visibility), as the Settings tab in Appendix A sits beside "Delete room". Names stay unique. Members and bans are untouched when visibility changes, and a room made private leaves the public catalog at once.
 - A banned user who tries to join a public room is refused with 403. For a private room the answer is 404, so its existence is not revealed.
 - When a room is deleted, its messages and files are purged before the per-member cleanup runs, so a failure in that cleanup cannot leave content behind.
 

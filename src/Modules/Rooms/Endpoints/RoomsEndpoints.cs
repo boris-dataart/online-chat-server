@@ -13,6 +13,8 @@ internal sealed record CreateRoomRequest(string? Name, string? Description, stri
 
 internal sealed record RoomIdRequest(Guid Id);
 
+internal sealed record UpdateRoomRequest(Guid Id, string? Name, string? Description, string? Visibility);
+
 internal sealed record RoomMemberRequest(Guid Id, Guid UserId);
 
 internal sealed record CatalogRequest(string? Search, string? After, int? Limit);
@@ -24,6 +26,18 @@ internal sealed record InvitationIdRequest(Guid Id);
 internal sealed class CreateRoomValidator : Validator<CreateRoomRequest>
 {
     public CreateRoomValidator()
+    {
+        RuleFor(x => x.Name).NotEmpty().MaximumLength(Limits.MaxRoomNameLength);
+        RuleFor(x => x.Description).MaximumLength(Limits.MaxRoomDescriptionLength).When(x => x.Description is not null);
+        RuleFor(x => x.Visibility).Must(v => v is not null
+                && (v.Equals("public", StringComparison.OrdinalIgnoreCase) || v.Equals("private", StringComparison.OrdinalIgnoreCase)))
+            .WithMessage("Visibility must be 'public' or 'private'.");
+    }
+}
+
+internal sealed class UpdateRoomValidator : Validator<UpdateRoomRequest>
+{
+    public UpdateRoomValidator()
     {
         RuleFor(x => x.Name).NotEmpty().MaximumLength(Limits.MaxRoomNameLength);
         RuleFor(x => x.Description).MaximumLength(Limits.MaxRoomDescriptionLength).When(x => x.Description is not null);
@@ -87,6 +101,18 @@ internal sealed class GetRoomEndpoint(RoomsService service) : Endpoint<RoomIdReq
 
     public override async Task HandleAsync(RoomIdRequest req, CancellationToken ct)
         => await Send.ResultAsync((await service.GetAsync(User.RequireUserId(), req.Id, ct)).ToHttpResult(v => TypedResults.Ok(v)));
+}
+
+internal sealed class UpdateRoomEndpoint(RoomsService service) : Endpoint<UpdateRoomRequest>
+{
+    public override void Configure() => Put("/api/rooms/{id}");
+
+    public override async Task HandleAsync(UpdateRoomRequest req, CancellationToken ct)
+    {
+        var visibility = Enum.Parse<RoomVisibility>(req.Visibility!, ignoreCase: true);
+        var result = await service.UpdateAsync(User.RequireUserId(), req.Id, req.Name, req.Description, visibility, ct);
+        await Send.ResultAsync(result.ToHttpResult(v => TypedResults.Ok(v)));
+    }
 }
 
 internal sealed class DeleteRoomEndpoint(RoomsService service) : Endpoint<RoomIdRequest>

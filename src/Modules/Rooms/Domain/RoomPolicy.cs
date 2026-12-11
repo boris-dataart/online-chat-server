@@ -76,6 +76,13 @@ internal static class RoomPolicy
         _ => Forbidden("rooms.forbidden", "Only the owner can delete the room."),
     };
 
+    /// <summary>Edit name, description and visibility. The settings tab sits beside "Delete room" (spec Appendix A), so owner-only.</summary>
+    public static Result<Unit> CanEditSettings(RoomRole actor) => actor switch
+    {
+        RoomRole.Owner => Result.Ok(),
+        _ => Forbidden("rooms.forbidden", "Only the owner can change the room settings."),
+    };
+
     /// <summary>View/unban the ban list, remove members (admins and owner).</summary>
     public static Result<Unit> CanModerate(RoomRole actor) => actor switch
     {

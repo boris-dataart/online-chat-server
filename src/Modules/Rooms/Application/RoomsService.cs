@@ -159,6 +159,83 @@ internal sealed class RoomsService(
         return Result.Ok(ToView(room, count, role));
     }
 
+    /// <summary>
+    /// Spec §2.4.2 / Appendix A "Settings": replaces name, description and visibility. Owner-only; a non-member sees a
+    /// private room as missing (INV-52). Members stay when a room turns private or public; the name stays unique (INV-60).
+    /// </summary>
+    public async Task<Result<RoomView>> UpdateAsync(
+        UserId actor, Guid roomId, string? name, string? description, RoomVisibility visibility, CancellationToken ct)
+    {
+        var validName = RoomName.Create(name);
+        if (validName is Fail nameFail)
+        {
+            return Result.Fail<RoomView>(nameFail.Error);
+        }
+
+        var roomName = validName.Match(n => n, _ => throw new InvalidOperationException("unreachable"));
+        var text = description?.Trim() ?? string.Empty;
+        if (text.Length > Limits.MaxRoomDescriptionLength)
+        {
+            return Result.Fail<RoomView>(new ValidationError(
+                "rooms.description_too_long", $"Description must be at most {Limits.MaxRoomDescriptionLength} characters."));
+        }
+
+        if (!Enum.IsDefined(visibility))
+        {
+            return Result.Fail<RoomView>(new ValidationError("rooms.visibility_invalid", "Visibility must be public or private."));
+        }
+
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var room = await LockRoomAsync(roomId, ct);
+        if (room is null)
+        {
+            return Result.Fail<RoomView>(RoomNotFound);
+        }
+
+        var role = await RoleOfAsync(roomId, actor.Value, ct);
+        if (role == RoomRole.None && room.Visibility != RoomVisibility.Public)
+        {
+            return Result.Fail<RoomView>(RoomNotFound);
+        }
+
+        if (RoomPolicy.CanEditSettings(role) is Fail denied)
+        {
+            return Result.Fail<RoomView>(denied.Error);
+        }
+
+        if (await db.Rooms.AnyAsync(r => r.NormalizedName == roomName.Normalized && r.Id != roomId, ct))
+        {
+            return Result.Fail<RoomView>(NameTaken);
+        }
+
+        try
+        {
+            await db.Rooms.Where(r => r.Id == roomId).ExecuteUpdateAsync(
+                s => s.SetProperty(r => r.Name, roomName.Display)
+                    .SetProperty(r => r.NormalizedName, roomName.Normalized)
+                    .SetProperty(r => r.Description, text)
+                    .SetProperty(r => r.Visibility, visibility),
+                ct);
+            await tx.CommitAsync(ct);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
+        {
+            return Result.Fail<RoomView>(NameTaken);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.UniqueViolation)
+        {
+            return Result.Fail<RoomView>(NameTaken);
+        }
+
+        var count = await db.Members.CountAsync(m => m.RoomId == roomId, ct);
+        var updated = new Room
+        {
+            Id = room.Id, Name = roomName.Display, NormalizedName = roomName.Normalized, Description = text,
+            Visibility = visibility, OwnerId = room.OwnerId, CreatedAt = room.CreatedAt,
+        };
+        return Result.Ok(ToView(updated, count, role));
+    }
+
     /// <summary>INV-70: owner-only. Messages and files are removed downstream by <see cref="RoomDeleted"/>.</summary>
     public async Task<Result<Unit>> DeleteAsync(UserId actor, Guid roomId, CancellationToken ct)
     {

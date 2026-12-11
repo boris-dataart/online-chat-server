@@ -39,6 +39,51 @@ public sealed class RoomsTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV64_room_settings_can_be_changed_only_by_the_owner_and_keep_names_unique()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var admin = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        using var outsider = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner);
+        var other = UniqueName("other");
+        await CreateRoomAsync(owner, name: other);
+        await JoinAsync(admin, roomId);
+        await JoinAsync(member, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PutAsync(owner.Client, $"/api/rooms/{roomId}/admins/{admin.Id.Value}"));
+
+        var newName = UniqueName("renamed");
+        var body = new { name = newName, description = "  new text ", visibility = "private" };
+        var saved = await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", body);
+        AssertStatus(HttpStatusCode.OK, saved);
+        var view = await JsonAsync(saved);
+        Assert.Equal(newName, view.GetProperty("name").GetString());
+        Assert.Equal("new text", view.GetProperty("description").GetString());
+        Assert.Equal("Private", view.GetProperty("visibility").GetString());
+        Assert.Equal(3, view.GetProperty("memberCount").GetInt32());
+
+        // Members stay; the room left the public catalog (INV-67) and is hidden from outsiders (INV-52).
+        AssertStatus(HttpStatusCode.OK, await GetAsync(member.Client, $"/api/rooms/{roomId}"));
+        AssertStatus(HttpStatusCode.NotFound, await GetAsync(outsider.Client, $"/api/rooms/{roomId}"));
+        Assert.DoesNotContain((await JsonAsync(await GetAsync(outsider.Client, "/api/rooms"))).GetProperty("items").EnumerateArray(),
+            i => i.GetProperty("id").GetGuid() == roomId);
+
+        AssertStatus(HttpStatusCode.Forbidden, await PutJsonAsync(admin.Client, $"/api/rooms/{roomId}", body));
+        AssertStatus(HttpStatusCode.Forbidden, await PutJsonAsync(member.Client, $"/api/rooms/{roomId}", body));
+        AssertStatus(HttpStatusCode.NotFound, await PutJsonAsync(outsider.Client, $"/api/rooms/{roomId}", body));
+
+        // Taking another room's name (any case) is refused; keeping one's own name with new text is fine.
+        var taken = await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = other.ToUpperInvariant(), visibility = "public" });
+        AssertStatus(HttpStatusCode.Conflict, taken);
+        AssertStatus(HttpStatusCode.OK, await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = newName, visibility = "public" }));
+        AssertStatus(HttpStatusCode.BadRequest, await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = "", visibility = "public" }));
+        AssertStatus(HttpStatusCode.BadRequest, await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = newName, visibility = "secret" }));
+    }
+
+    private static async Task<HttpResponseMessage> PutJsonAsync(HttpClient c, string url, object body)
+        => await c.PutAsJsonAsync(new Uri(url, UriKind.Relative), body, TestContext.Current.CancellationToken);
+
+    [Fact]
     public async Task INV60_room_names_are_unique_case_insensitively_and_validated()
     {
         using var owner = await _host.NewUserAsync();
