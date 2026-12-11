@@ -16,6 +16,7 @@ public sealed class CompositionTests(ChatServerFixture fx)
         [typeof(IUserDirectory)] = "ChatServer.Modules.Identity.Application.UserDirectory",
         [typeof(IDirectChatPolicy)] = "ChatServer.Modules.Social.Application.DirectChatPolicy",
         [typeof(IRoomAccessQuery)] = "ChatServer.Modules.Rooms.Application.RoomAccessQuery",
+        [typeof(IRoomMemberQuery)] = "ChatServer.Modules.Rooms.Application.RoomMemberQuery",
         [typeof(IConversationAccessQuery)] = "ChatServer.Modules.Messaging.Application.ConversationAccessQuery",
         [typeof(IAttachmentCatalog)] = "ChatServer.Modules.Attachments.Application.AttachmentCatalog",
         [typeof(IPresenceTracker)] = "ChatServer.Modules.Presence.Domain.PresenceTracker",

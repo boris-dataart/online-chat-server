@@ -54,6 +54,18 @@ internal sealed class ConversationSubscriptions
         }
     }
 
+    /// <summary>The connections (tabs) subscribed to the conversation, grouped by their user.</summary>
+    public IReadOnlyDictionary<UserId, IReadOnlyList<string>> ConnectionsByUser(ConversationId conversation)
+    {
+        lock (_gate)
+        {
+            return _byConnection
+                .Where(kv => kv.Value.Conversations.Contains(conversation))
+                .GroupBy(kv => kv.Value.User, kv => kv.Key)
+                .ToDictionary(g => g.Key, g => (IReadOnlyList<string>)[.. g]);
+        }
+    }
+
     public IReadOnlyList<string> ConnectionsOf(UserId user, ConversationId conversation)
     {
         lock (_gate)

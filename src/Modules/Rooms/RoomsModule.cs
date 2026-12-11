@@ -22,6 +22,7 @@ public static class RoomsModule
         services.AddScoped<RoomPushes>();
         services.AddScoped<RoomsService>();
         services.AddScoped<IPresenceObserverSource, CoMemberPresenceObserverSource>();
+        services.AddScoped<IRoomMemberQuery, RoomMemberQuery>();
         services.AddScoped<IIntegrationEventHandler<UserDeleted>, UserDeletedHandler>();
         services.AddDeletedUserSweep<RoomsDeletedUserSweep>(configuration);
         services.AddScoped<IIntegrationEventHandler<UserBanned>, UserBannedHandler>();

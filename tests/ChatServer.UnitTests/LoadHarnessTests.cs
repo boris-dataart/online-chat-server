@@ -124,7 +124,7 @@ public sealed class LoadHarnessTests
             Assert.False(string.IsNullOrWhiteSpace(scenario.Describe(options)));
         }
 
-        Assert.Equal(["ConnectStorm", "RoomFanout", "PresenceFlip", "PresenceWave", "HistoryScroll"], ScenarioCatalog.All.Select(s => s.Name));
+        Assert.Equal(["ConnectStorm", "RoomFanout", "RoomUnreadFanout", "PresenceFlip", "PresenceWave", "HistoryScroll"], ScenarioCatalog.All.Select(s => s.Name));
     }
 
     [Fact]
