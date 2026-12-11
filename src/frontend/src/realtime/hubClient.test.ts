@@ -412,6 +412,34 @@ describe('hub manager subscriptions', () => {
     expect(order).toEqual(['joined', 'listener']);
   });
 
+  it('INV03_INV68_a_round_whose_joins_failed_on_a_drop_tells_no_listener_until_the_next_round', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const listener = vi.fn();
+    manager.onConnected(listener);
+    manager.joinConversation('c1');
+    await manager.start();
+    listener.mockClear();
+
+    let dropJoin: () => void = () => undefined;
+    let finishJoin: () => void = () => undefined;
+    connection.invoke.mockImplementationOnce(() => new Promise((_, reject) => (dropJoin = () => reject(new Error('connection lost')))));
+    connection.invoke.mockImplementationOnce(() => new Promise((resolve) => (finishJoin = () => resolve(undefined))));
+    connection.serverAborts();
+    connection.reconnects(); // round 1 joins
+    connection.serverAborts();
+    dropJoin(); // SignalR rejects pending invocations when the connection drops
+    await flush();
+    expect(listener).not.toHaveBeenCalled();
+
+    connection.reconnects(); // round 2 joins
+    await flush();
+    expect(listener).not.toHaveBeenCalled();
+    finishJoin();
+    await flush();
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('INV03_INV68_tells_listeners_after_a_refused_rejoin_too', async () => {
     const connection = new FakeConnection();
     const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });

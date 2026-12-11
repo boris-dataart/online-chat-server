@@ -87,8 +87,11 @@ export interface HubManager {
    */
   subscribe<K extends HubEventName>(event: K, handler: HubEventHandler<K>): () => void;
   /**
-   * Calls `listener` whenever the hub (re)connects. Pushes sent while the tab was disconnected are
-   * lost, so features refetch their lists here. Returns the unsubscribe function.
+   * Calls `listener` whenever the hub (re)connects, once the server has processed the re-joins of the tab's
+   * conversations (a refused join counts as processed). Pushes sent while the tab was disconnected are lost, so features
+   * refetch here, and a refetch made now cannot miss a message that a push would not bring either. A round whose
+   * connection was stopped, replaced or dropped again before the joins settled calls nobody: the next one will.
+   * Returns the unsubscribe function.
    */
   onConnected(listener: () => void): () => void;
   /**
@@ -167,12 +170,13 @@ export function createHubManager({
    * Runs after the first connect and after every automatic reconnect. The listeners refetch what pushes may have
    * missed, so they run only once the server has the tab back in its conversations' groups: a catch-up read made
    * before that could miss a message committed after the read and before the join, which no push would bring
-   * either (INV-68, spec §3.2). A connection that was stopped or replaced meanwhile tells nobody.
+   * either (INV-03, spec §3.2). A refused join still lets them run, so the catch-up's 404 closes the view (INV-68).
+   * A connection that was stopped, replaced or dropped again meanwhile tells nobody; its next connect will.
    */
   async function afterConnected(current: HubConnectionLike) {
     flushActivity(current);
     await rejoinConversations(current);
-    if (connection !== current) return;
+    if (!active || connection !== current || current.state !== HubConnectionState.Connected) return;
     for (const listener of [...connectedListeners]) listener();
   }
 

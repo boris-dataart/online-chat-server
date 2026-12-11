@@ -580,6 +580,28 @@ describe('a read marker that moved elsewhere (ReadMarkerMoved, issue #19)', () =
     expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument();
   });
 
+  it('INV83_a_marker_after_a_drop_re_reads_even_before_the_reconnect_listeners_run', async () => {
+    const hub = createFakeHub();
+    const api = setup([directItem(1)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '1 unread message' });
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 8, authorId: 'u-bob' }));
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+
+    // Message 9 was sent while the hub was down. The connection is back, but the listeners wait for the re-joins.
+    act(() => {
+      hub.setStatus('reconnecting');
+      hub.setStatus('connected');
+    });
+    const before = api.messaging.unread.mock.calls.length;
+    api.messaging.unread.mockResolvedValue({ conversations: [directItem(2)] });
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 8 }));
+
+    await waitFor(() => expect(api.messaging.unread.mock.calls.length).toBeGreaterThan(before));
+    expect(await within(sidebar()).findByRole('img', { name: '2 unread messages' })).toBeInTheDocument();
+  });
+
   it('INV83_a_marker_right_after_a_reconnect_re_reads_instead_of_clearing', async () => {
     const hub = createFakeHub();
     const api = setup([directItem(1)]);
