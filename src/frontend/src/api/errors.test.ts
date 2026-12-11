@@ -52,6 +52,23 @@ describe('toApiError', () => {
   });
 });
 
+describe('rate limiting (INV98)', () => {
+  it('INV98_reads_retry_after_from_the_header, falling_back_to_the_body', () => {
+    expect(toApiError(429, { status: 429, code: 'rate_limited', retryAfterSeconds: 12 }, '30').retryAfterSeconds).toBe(30);
+    expect(toApiError(429, { status: 429, code: 'rate_limited', retryAfterSeconds: 12 }).retryAfterSeconds).toBe(12);
+    expect(toApiError(429, undefined, '7').retryAfterSeconds).toBe(7);
+    expect(toApiError(429, undefined, 'Wed, 21 Oct 2026 07:28:00 GMT').retryAfterSeconds).toBeUndefined();
+    expect(toApiError(429, { status: 429 }).isRateLimited).toBe(true);
+  });
+
+  it('INV98_describes_a_429_as_too_many_attempts_with_the_seconds_to_wait', () => {
+    expect(describeError(new ApiError(429, { detail: 'Too many attempts. Try again in 45 s.', retryAfterSeconds: 45 }))).toBe(
+      'Too many attempts, try again in 45 s.',
+    );
+    expect(describeError(new ApiError(429))).toBe('Too many attempts, try again in a moment.');
+  });
+});
+
 describe('describeError', () => {
   it('hides server internals for 5xx and explains network failures', () => {
     expect(describeError(new ApiError(500, { detail: 'NullReferenceException at …' }))).toMatch(/went wrong on the server/);

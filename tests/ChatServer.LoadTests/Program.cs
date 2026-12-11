@@ -21,6 +21,7 @@ var selected = options.OnlyScenarios.Count == 0
 
 Console.WriteLine($"ChatServer load harness → {options.BaseUrl} {(options.DryRun ? "(dry run)" : string.Empty)}");
 Console.WriteLine($"  users={options.ConcurrentUsers} room={options.RoomParticipants} history={options.HistoryMessages:N0} duration={options.Duration}");
+Console.WriteLine("  server: needs RateLimiting:Enabled=false (docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up), because every user signs in from this one address");
 Console.WriteLine();
 foreach (var scenario in selected)
 {

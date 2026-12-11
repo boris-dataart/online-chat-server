@@ -53,7 +53,7 @@ export function createHttpClient(fetchImpl: FetchLike): HttpClient {
       if (response.status === 401 && !anonymous) {
         for (const listener of [...listeners]) listener();
       }
-      throw toApiError(response.status, parsed);
+      throw toApiError(response.status, parsed, response.headers.get('Retry-After'));
     }
     return parsed as T;
   }

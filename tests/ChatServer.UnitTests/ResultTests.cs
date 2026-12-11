@@ -88,10 +88,11 @@ public sealed class ResultTests
             new NotFoundError("n", "N"),
             new ConflictError("c", "C"),
             new TooLargeError("t", "T", 1),
+            new RateLimitedError("r", "R", 5),
             new UnexpectedError("x", "X"),
         ];
 
-        Assert.Equal(["v", "u", "f", "n", "c", "t", "x"], all.Select(e => e.Code));
-        Assert.Equal(["V", "U", "F", "N", "C", "T", "X"], all.Select(e => e.Message));
+        Assert.Equal(["v", "u", "f", "n", "c", "t", "r", "x"], all.Select(e => e.Code));
+        Assert.Equal(["V", "U", "F", "N", "C", "T", "R", "X"], all.Select(e => e.Message));
     }
 }

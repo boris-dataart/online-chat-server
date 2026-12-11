@@ -1,0 +1,10 @@
+# Opt-in: the stack the load harness (tests/ChatServer.LoadTests) targets.
+#   docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up --build --wait
+# The harness registers and signs in 300 users from one address, far above the per-IP limits on authentication
+# endpoints (spec §8.1, ADR-0026), so this turns that limiter off. Never use it for a deployment.
+# Not part of the default stack, so `docker compose up` keeps the limits (INV-90, INV-98).
+
+services:
+  chatserver:
+    environment:
+      RateLimiting__Enabled: "false"

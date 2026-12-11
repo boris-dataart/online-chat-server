@@ -598,6 +598,7 @@ Where sections 1–7 are silent, these details apply. They fill gaps only: none 
 
 - On account deletion, §2.1.5 deletes only the rooms the user owns. Messages the user wrote in other rooms and in personal chats are kept. The author is shown as a deleted user.
 - Field limits the spec does not set: username 3–32 characters (letters, digits, `_`, `.`, `-`), password 8–128, email at most 320, room name at most 64, room description at most 1,024, friend-request text at most 500, attachment comment at most 1,024, file name at most 255. All are measured in characters.
+- Authentication endpoints are limited per client IP; excess requests get 429 with `Retry-After`.
 
 **8.2 Contacts (§2.3)**
 

@@ -42,6 +42,14 @@ services:
       # The web container proxies the browser's requests; trust X-Forwarded-For from it (and only it) so the
       # Sessions screen shows the browser's IP, not the proxy's (ADR-0016).
       ForwardedHeaders__TrustedProxy: ${FORWARDED_HEADERS_TRUSTED_PROXY:-web}
+      # Per-client-IP limits on the authentication endpoints (spec §8.1, ADR-0026). On Docker Desktop every browser arrives
+      # from one gateway address, so these budgets are shared by the whole network and the defaults are generous.
+      RateLimiting__WindowSeconds: ${RATE_LIMITING_WINDOW_SECONDS:-60}
+      RateLimiting__SignIn__PermitLimit: ${RATE_LIMITING_SIGN_IN_PERMIT_LIMIT:-300}
+      RateLimiting__Register__PermitLimit: ${RATE_LIMITING_REGISTER_PERMIT_LIMIT:-30}
+      RateLimiting__PasswordReset__PermitLimit: ${RATE_LIMITING_PASSWORD_RESET_PERMIT_LIMIT:-20}
+      RateLimiting__PasswordChange__PermitLimit: ${RATE_LIMITING_PASSWORD_CHANGE_PERMIT_LIMIT:-30}
+      RateLimiting__AccountDelete__PermitLimit: ${RATE_LIMITING_ACCOUNT_DELETE_PERMIT_LIMIT:-10}
     ports:
       - "${CHAT_HTTP_PORT:-8080}:8080"
     volumes:

@@ -46,6 +46,7 @@ More detail: [C4 diagrams](docs/architecture/README.md), [decisions (ADRs)](docs
 ## Deployment notes
 
 - **TLS.** The session cookie is always `Secure`. It works on `http://localhost` in Chrome and Firefox; any other host needs HTTPS in front of the `web` container.
+- **Rate limits.** Sign-in, register, password reset, password change and account delete are limited per client IP (`RateLimiting:*`, defaults in `docker-compose.yml`, documented in `.env.example`); the request over the limit gets 429 with `Retry-After`. On Docker Desktop all browsers share the gateway address, so the budgets are shared too and the defaults are generous. There is no per-account lockout.
 - **Client IP.** The server trusts `X-Forwarded-For` only from the host in `ForwardedHeaders:TrustedProxy` (`web` in compose). On Docker Desktop the Sessions screen shows the Docker gateway address, and behind a further proxy it shows that proxy's address.
 
 Both are deliberate ([ADR-0020](docs/adr/0020-accepted-trade-offs.md)). Open work is tracked as GitHub issues labelled `gap`.

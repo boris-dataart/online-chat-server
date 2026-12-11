@@ -42,6 +42,8 @@ public sealed class ChatServerFixture : IAsyncLifetime
             // Delivery is inline after each commit. The polling loop stays off so tests that assert on pending outbox rows are deterministic;
             // OutboxTests starts it explicitly.
             b.UseSetting("Outbox:BackgroundEnabled", "false");
+            // Every test signs in from loopback; AuthRateLimitingTests switches the limiter on with small limits (INV-98).
+            b.UseSetting("RateLimiting:Enabled", "false");
             b.ConfigureServices(s => Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, LoopbackRemoteIpStartupFilter>(s));
         });
 

@@ -123,6 +123,9 @@ internal sealed class LoadApi : IDisposable
         }
 
         var text = await response.Content.ReadAsStringAsync(ct);
-        throw new HttpRequestException($"{what} → {(int)response.StatusCode} {text[..Math.Min(text.Length, 200)]}");
+        var hint = response.StatusCode == System.Net.HttpStatusCode.TooManyRequests
+            ? " (the server's per-IP limit on authentication endpoints is on; start it with docker-compose.loadtest.yml)"
+            : string.Empty;
+        throw new HttpRequestException($"{what} → {(int)response.StatusCode} {text[..Math.Min(text.Length, 200)]}{hint}");
     }
 }
