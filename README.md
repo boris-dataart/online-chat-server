@@ -43,6 +43,13 @@ Stop with `docker compose down` (add `--volumes` to delete the database and uplo
 More detail: [C4 diagrams](docs/architecture/README.md), [decisions (ADRs)](docs/adr/README.md),
 [invariants](docs/invariants.md).
 
+## Deployment notes
+
+- **TLS.** The session cookie is always `Secure`. It works on `http://localhost` in Chrome and Firefox; any other host needs HTTPS in front of the `web` container.
+- **Client IP.** The server trusts `X-Forwarded-For` only from the host in `ForwardedHeaders:TrustedProxy` (`web` in compose). On Docker Desktop the Sessions screen shows the Docker gateway address, and behind a further proxy it shows that proxy's address.
+
+Both are deliberate ([ADR-0020](docs/adr/0020-accepted-trade-offs.md)). Open work is tracked as GitHub issues labelled `gap`.
+
 ## Running the tests
 
 Requires the .NET SDK from `global.json` and, for integration tests, Docker (Testcontainers).
