@@ -1,7 +1,14 @@
 # --- Secrets / local config ---
 .env
+.env.*
+!.env.example
 *.local.json
 appsettings.*.local.json
+
+# --- Logs and coverage ---
+*.log
+coverage/
+*.tsbuildinfo
 
 # --- .NET build output ---
 bin/
