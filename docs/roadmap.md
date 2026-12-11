@@ -2,14 +2,17 @@
 
 Moved out of `CLAUDE.md` so the always-loaded instructions stay small. Update this file when a slice or phase changes status; `CLAUDE.md` keeps only the one-line pointer to the current slice.
 
-## Current phase
+## Phases
 
-**Phase 1 (done):** solution scaffold, schemas and baseline tables, contracts, hub and session-auth skeleton, presence aggregation, fail-closed and DB-before-disk primitives, guard-rail tests, compose.
+**Phase 0 (done): requirements and wireframes.** `docs/spec.md`: functional and non-functional requirements, UI requirements, notes, and the Appendix A wireframes. It is the root source of truth and is edited only when the user asks (ADR-0029).
 
-**Phase 2:**
-- Done: feature endpoints (registration and sign-in, rooms, messages, uploads and downloads, contacts) and presence fan-out.
-- Done: per-module transactional outbox and consumer inbox (ADR-0015).
-- Done: runnable load scenarios (`ConnectStorm`, `RoomFanout`, `PresenceFlip`, `HistoryScroll`) against a live stack; CI still runs only `--dry-run`.
+**Phase 1 (done):** solution scaffold, schemas and baseline tables, contracts, hub and session-auth skeleton, presence aggregation, fail-closed and DB-before-disk primitives, guard-rail tests, compose. Also the project foundations: ADRs 0001-0011, C4 diagrams, `docs/invariants.md`, CI, the `.claude` tooling (Stop hook, `/slice`, `/ship-slice`, invariant and trap auditors).
+
+**Phase 2 (done except one item):**
+- Done: module slices: Identity (registration, sessions, password reset, account deletion), Social and Rooms (friends, bans, rooms, moderation, invitations), Messaging, Attachments, Presence; presence fan-out.
+- Done: per-module transactional outbox and consumer inbox (ADR-0015); runnable load scenarios (`ConnectStorm`, `RoomFanout`, `PresenceFlip`, `HistoryScroll`) against a live stack; CI still runs only `--dry-run`.
+- Done: audit and scaling passes: post-merge audit, messaging survives client cancel after commit, presence fan-out and unread-count scaling, trap-audit spec drift fixes.
+- Done: hardening from the Known gaps triage: read-marker push (ADR-0021, #19), membership, invitation and friend-request push (ADR-0022, #20), outbox retention (ADR-0023, #23), attachment claim binding (ADR-0024, #25), hub close on session expiry (ADR-0027, #28), per-IP auth rate limits (ADR-0026, #29), sweep of never-used sessions (#30), deleted-user reconciliation sweep (ADR-0030, #24), custom header on non-JSON POSTs (ADR-0033, #31, #37).
 - Open: run the load scenarios in CI (needs the compose stack and about ten minutes).
 
 **Phase 3: web UI, in slices** (`src/frontend/`, ADR-0016):
@@ -20,6 +23,10 @@ Moved out of `CLAUDE.md` so the always-loaded instructions stay small. Update th
 - Slice 5 (done): frozen personal chats with former friends are listed in the sidebar ("Former contacts") and on the Contacts page; `GET /api/messaging/former-contacts`, `reason` on the personal `ConversationDto`, banner wording by reason (ADR-0025, issue #22).
 - Email delivery (done): password-reset mail over SMTP through the Identity outbox, Mailpit in compose, startup guard for an unconfigured relay (ADR-0028, INV-99, INV-100). Production still needs a provider account and SPF, DKIM and DMARC records for the sender's domain (operations).
 - Room unread push (done): members who are not viewing a room get one coalesced `UnreadChanged` hint per room per 1 s window, member ids from `IRoomMemberQuery`; load scenario `RoomUnreadFanout` (ADR-0032, issue #21).
-- Next: see the open issues. Every open "Known gaps" bullet in `docs/invariants.md` links its GitHub issue (label `gap`); deliberate ones are under "Accepted trade-offs" (ADR-0020).
+- Done: stale local unread count after a marker-triggered re-read (#34); the rooms and contacts sidebar stays on the left as drawn in Appendix A (ADR-0034).
+- In progress, not merged: keep unsent draft uploads until their room is deleted (supersedes the draft sweep of ADR-0031 and #27); hub Origin allow-list (#48).
+- Next, open issues: #55 per-account sign-in throttling, #26 atomic stale-retry guards in outbox handlers. Every open "Known gaps" bullet in `docs/invariants.md` links its GitHub issue (label `gap`); deliberate ones are under "Accepted trade-offs" (ADR-0020).
 
-**Out of scope until the core is complete:** Jabber/XMPP (ADR-0010).
+**Process and repo (done):** dev-loop scripts and incremental Stop hook, main branch protection, README.
+
+**Phase 4 (not started, optional): Jabber/XMPP and federation** (spec §6, ADR-0010): XMPP client access, server federation, admin connection dashboard and federation statistics, two-server federation load test. Out of scope until the core is complete. Spec §7 (public repo, `docker compose up`) applies to every phase.

@@ -95,7 +95,7 @@ public sealed partial class ComposeDefaultsTests
     [Fact]
     public void INV90_INV24_hub_allowed_origin_defaults_to_the_web_client_port()
     {
-        // ADR-0035: a moved WEB_HTTP_PORT must not leave the hub refusing the web client's own origin.
+        // ADR-0036: a moved WEB_HTTP_PORT must not leave the hub refusing the web client's own origin.
         var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
         var env = File.ReadAllText(Path.Combine(RepositoryRoot(), ".env.example"));
 

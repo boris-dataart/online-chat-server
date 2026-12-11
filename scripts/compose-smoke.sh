@@ -76,7 +76,7 @@ upgrade() {
     -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
     -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://localhost:8081/hubs/chat?id=$token" || true
 }
-# INV-24, ADR-0035: nginx passes Origin on, and Host refuses a handshake from another origin of the same site (#48).
+# INV-24, ADR-0036: nginx passes Origin on, and Host refuses a handshake from another origin of the same site (#48).
 # The refusal comes first: it happens before the connection token is used, so the same token still opens below.
 foreign=$(upgrade 'http://localhost:9000')
 test "$foreign" = "403" || fail "WebSocket upgrade from a foreign Origin answered $foreign, expected 403"

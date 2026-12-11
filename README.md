@@ -99,7 +99,7 @@ More detail: [C4 diagrams](docs/architecture/README.md) · [decisions (ADRs)](do
 <details>
 <summary><b>🔌 Hub origin</b></summary>
 
-The realtime hub accepts browser connections only from the origin in `HUB_ALLOWED_ORIGIN` (default `http://localhost:8081`, following `WEB_HTTP_PORT`), so a page on another port or sub-domain cannot use your session ([ADR-0035](docs/adr/0035-hub-origin-allow-list.md)). When the chat is served under its own host name, set it to that address, together with `EMAIL_PUBLIC_BASE_URL`. Open the stock stack as `localhost`, not `127.0.0.1`.
+The realtime hub accepts browser connections only from the origin in `HUB_ALLOWED_ORIGIN` (default `http://localhost:8081`, following `WEB_HTTP_PORT`), so a page on another port or sub-domain cannot use your session ([ADR-0036](docs/adr/0036-hub-origin-allow-list.md)). When the chat is served under its own host name, set it to that address, together with `EMAIL_PUBLIC_BASE_URL`. Open the stock stack as `localhost`, not `127.0.0.1`.
 
 </details>
 

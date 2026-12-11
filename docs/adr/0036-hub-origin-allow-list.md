@@ -1,4 +1,4 @@
-# ADR-0035: Hub requests must come from an allowed Origin
+# ADR-0036: Hub requests must come from an allowed Origin
 
 - **Status:** Accepted, 2026-12-12. Closes the "Not covered: `/hubs`" consequence of [ADR-0033](0033-custom-header-on-non-json-posts.md) (issue #48) and supersedes nothing. Builds on [ADR-0005](0005-server-side-sessions.md) (cookie, `SameSite=Lax`), [ADR-0004](0004-signalr-realtime-single-instance.md) (one hub) and [ADR-0016](0016-web-client-container.md) (same-origin proxy).
 

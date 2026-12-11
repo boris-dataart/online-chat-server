@@ -5,7 +5,7 @@ using Microsoft.Extensions.Primitives;
 namespace ChatServer.UnitTests;
 
 /// <summary>
-/// INV-24, ADR-0035: a hub request that carries an <c>Origin</c> is let through only when that origin is on the validated
+/// INV-24, ADR-0036: a hub request that carries an <c>Origin</c> is let through only when that origin is on the validated
 /// <c>Hub:AllowedOrigins</c> list; a request with no <c>Origin</c> (a non-browser client) is let through.
 /// </summary>
 public sealed class HubOriginGuardTests

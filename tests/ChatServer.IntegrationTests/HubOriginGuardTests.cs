@@ -7,7 +7,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 namespace ChatServer.IntegrationTests;
 
 /// <summary>
-/// INV-24, ADR-0035 (#48): the session cookie is <c>SameSite=Lax</c>, so a page on another port or sub-domain of the same
+/// INV-24, ADR-0036 (#48): the session cookie is <c>SameSite=Lax</c>, so a page on another port or sub-domain of the same
 /// host could open a hub connection as the signed-in user (a WebSocket handshake needs no CORS preflight). Every request
 /// under <c>/hubs</c> whose <c>Origin</c> is not on <c>Hub:AllowedOrigins</c> is refused 403 before authentication;
 /// the web client's origin and clients that send no <c>Origin</c> connect as before. The fixture runs with the shipped

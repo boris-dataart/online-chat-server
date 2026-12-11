@@ -6,7 +6,7 @@ using Microsoft.Extensions.Primitives;
 namespace ChatServer.Host.Infrastructure;
 
 /// <summary>
-/// INV-24, ADR-0035 (#48): a request under <c>/hubs</c> that carries an <c>Origin</c> header is refused <b>403</b>
+/// INV-24, ADR-0036 (#48): a request under <c>/hubs</c> that carries an <c>Origin</c> header is refused <b>403</b>
 /// <c>origin_not_allowed</c> unless that origin is on <c>Hub:AllowedOrigins</c>.
 /// </summary>
 /// <remarks>
@@ -58,7 +58,7 @@ internal static class HubOriginGuard
     internal static bool Applies(PathString path) => path.StartsWithSegments("/hubs", StringComparison.OrdinalIgnoreCase);
 }
 
-/// <summary>Bound from <c>Hub</c>. The browser origins that may connect to the hub (ADR-0035).</summary>
+/// <summary>Bound from <c>Hub</c>. The browser origins that may connect to the hub (ADR-0036).</summary>
 /// <remarks>
 /// appsettings.json ships <c>http://localhost:8081</c> (the web container); appsettings.Development.json repeats it at
 /// index 0 and adds <c>http://localhost:5173</c> (the Vite dev server) at index 1, because arrays merge by index. Compose
