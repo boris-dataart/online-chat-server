@@ -9,7 +9,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace ChatServer.IntegrationTests;
 
 /// <summary>
-/// INV-24, ADR-0029: a POST that is not JSON needs <c>X-Requested-With: chat-web</c>, so a form posted from another port or
+/// INV-24, ADR-0033: a POST that is not JSON needs <c>X-Requested-With: chat-web</c>, so a form posted from another port or
 /// sub-domain of the same site (the cookie is <c>SameSite=Lax</c>) cannot change anything. Each state-changing POST that a
 /// form could reach (sign-out is in <c>IdentityApiTests</c>) is refused without the header, changes nothing, and works with it.
 /// </summary>

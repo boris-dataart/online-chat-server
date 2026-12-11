@@ -132,7 +132,7 @@ describe('identity api', () => {
     const social = createSocialApi(http);
     const id = '0193d1f0-aaaa-7bbb-8ccc-000000000001';
 
-    // The body-less POSTs a form on another origin could otherwise reach (ADR-0029), then a JSON one and a DELETE.
+    // The body-less POSTs a form on another origin could otherwise reach (ADR-0033), then a JSON one and a DELETE.
     await identity.signOut();
     await rooms.join(id);
     await rooms.leave(id);

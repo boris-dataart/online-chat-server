@@ -1,4 +1,4 @@
-# ADR-0029: A custom header on every non-JSON POST
+# ADR-0033: A custom header on every non-JSON POST
 
 - **Status:** Accepted, 2026-12-11. Generalises the sign-out rule of issue #31 (INV-24) to every endpoint a same-site HTML form could reach (issue #37). Builds on [ADR-0005](0005-server-side-sessions.md) (cookie, `SameSite=Lax`) and [ADR-0016](0016-web-client-container.md) (same-origin proxy).
 

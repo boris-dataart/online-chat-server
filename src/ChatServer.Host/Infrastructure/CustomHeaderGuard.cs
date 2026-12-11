@@ -4,7 +4,7 @@ using ChatServer.Shared.Http;
 namespace ChatServer.Host.Infrastructure;
 
 /// <summary>
-/// INV-24, ADR-0029: a <c>POST</c> to the API that is not JSON must carry <c>X-Requested-With: chat-web</c>.
+/// INV-24, ADR-0033: a <c>POST</c> to the API that is not JSON must carry <c>X-Requested-With: chat-web</c>.
 /// </summary>
 /// <remarks>
 /// <c>SameSite=Lax</c> treats another port or sub-domain of the same host as the same site, so a page there can submit an

@@ -76,7 +76,7 @@ internal sealed class LoadApi : IDisposable
     {
         using var request = new HttpRequestMessage(method, path);
         request.Headers.Add("Cookie", $"{CookieName}={user.Cookie ?? throw new InvalidOperationException("User is not signed in.")}");
-        // Body-less POSTs (room join, friend-request accept) are refused without this marker (INV-24, ADR-0029).
+        // Body-less POSTs (room join, friend-request accept) are refused without this marker (INV-24, ADR-0033).
         request.Headers.Add("X-Requested-With", "chat-web");
         if (body is not null)
         {

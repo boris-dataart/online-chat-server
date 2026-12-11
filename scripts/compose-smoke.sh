@@ -77,7 +77,7 @@ rm -f "$jar"
 test "$ws" = "101" || fail "WebSocket upgrade answered $ws, expected 101"
 ok "WebSocket upgrade through the proxy (101)"
 
-# INV-24, ADR-0029: a POST that is not JSON needs `X-Requested-With: chat-web`, and nginx must pass it on. A form posted without it
+# INV-24, ADR-0033: a POST that is not JSON needs `X-Requested-With: chat-web`, and nginx must pass it on. A form posted without it
 # (what another port of the same site could send with the cookie) is refused and changes nothing; with it, join, accept and sign-out work.
 register_and_sign_in() { # name jar
   curl --fail --silent --show-error -H 'Content-Type: application/json' \

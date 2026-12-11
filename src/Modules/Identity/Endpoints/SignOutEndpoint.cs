@@ -7,7 +7,7 @@ namespace ChatServer.Modules.Identity.Endpoints;
 
 /// <summary>
 /// INV-24: ends only the calling browser's session. It takes no body, so a form on another port or sub-domain of the same
-/// host could post to it with the cookie attached; Host's custom-header guard (ADR-0029) refuses such a post before it gets here.
+/// host could post to it with the cookie attached; Host's custom-header guard (ADR-0033) refuses such a post before it gets here.
 /// </summary>
 internal sealed class SignOutEndpoint(SessionService sessions) : EndpointWithoutRequest
 {

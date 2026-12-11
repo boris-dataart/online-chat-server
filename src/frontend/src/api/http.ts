@@ -23,7 +23,7 @@ export interface HttpClient {
 
 /**
  * Marker the server requires on a POST that is not JSON (sign-out, room join and leave, friend-request accept and decline,
- * file upload; INV-24, ADR-0029). A form on another port or sub-domain of the same site can post to the API with the
+ * file upload; INV-24, ADR-0033). A form on another port or sub-domain of the same site can post to the API with the
  * session cookie, but it cannot add a header, so this proves the call came from our own page. Sent on every call that
  * changes something, so a new body-less endpoint needs no client change.
  */
