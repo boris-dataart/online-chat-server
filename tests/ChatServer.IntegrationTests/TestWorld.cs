@@ -46,6 +46,7 @@ internal sealed class World(ChatServerFixture fx, WebApplicationFactory<Program>
         var (id, _, token) = await fx.CreateUserWithSessionAsync();
         var http = Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
         http.DefaultRequestHeaders.Add("Cookie", $"chat_session={token}");
+        http.DefaultRequestHeaders.Add("X-Requested-With", "chat-web");
         return new TestUser(id, token, http);
     }
 

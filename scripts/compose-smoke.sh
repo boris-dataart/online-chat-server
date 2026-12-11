@@ -2,7 +2,8 @@
 # INV-90: `docker compose up` from the repo root works with no .env. This is the single definition of the
 # `compose-smoke` CI job; run it locally when compose, a Dockerfile, nginx.conf, configuration defaults or a
 # module schema changed. A local .env is moved aside for the run and restored afterwards.
-# Probes: reset email via Mailpit, Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101), six schemas.
+# Probes: reset email via Mailpit, Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101,
+# custom header on non-JSON POSTs), six schemas.
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -75,6 +76,47 @@ ws=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 -b
 rm -f "$jar"
 test "$ws" = "101" || fail "WebSocket upgrade answered $ws, expected 101"
 ok "WebSocket upgrade through the proxy (101)"
+
+# INV-24, ADR-0029: a POST that is not JSON needs `X-Requested-With: chat-web`, and nginx must pass it on. A form posted without it
+# (what another port of the same site could send with the cookie) is refused and changes nothing; with it, join, accept and sign-out work.
+register_and_sign_in() { # name jar
+  curl --fail --silent --show-error -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$1@example.com\",\"username\":\"$1\",\"password\":\"Passw0rd!Passw0rd\"}" \
+    http://localhost:8081/api/identity/register --output /dev/null || fail "register $1"
+  curl --fail --silent --show-error -c "$2" -H 'Content-Type: application/json' \
+    -d "{\"email\":\"$1@example.com\",\"password\":\"Passw0rd!Passw0rd\"}" \
+    http://localhost:8081/api/identity/sign-in --output /dev/null || fail "sign-in $1"
+}
+status_of() { curl --silent --output /dev/null --write-out '%{http_code}' "$@"; }
+owner="own$RANDOM"; guest="gst$RANDOM"
+ownerjar=$(mktemp); guestjar=$(mktemp)
+register_and_sign_in "$owner" "$ownerjar"
+register_and_sign_in "$guest" "$guestjar"
+room=$(curl --fail --silent --show-error -b "$ownerjar" -H 'Content-Type: application/json' \
+  -d "{\"name\":\"smoke-$RANDOM\",\"description\":\"d\",\"visibility\":\"public\"}" http://localhost:8081/api/rooms) || fail "create room"
+room_id=$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' <<<"$room" | head -1)
+test -n "$room_id" || fail "create room returned no id"
+joined=$(status_of -b "$guestjar" -X POST --data '' "http://localhost:8081/api/rooms/$room_id/join")
+test "$joined" = "400" || fail "a join form post without the header answered $joined, expected 400"
+members() { docker compose exec -T postgres psql -U chat -d chat -tAc "select count(*) from rooms.room_members where room_id = '$room_id'"; }
+test "$(members)" = "1" || fail "the refused join still made the guest a member"
+joined=$(status_of -b "$guestjar" -X POST -H 'X-Requested-With: chat-web' "http://localhost:8081/api/rooms/$room_id/join")
+test "$joined" = "204" || fail "join with the header answered $joined, expected 204 (does nginx pass the header?)"
+test "$(members)" = "2" || fail "the join with the header did not add the guest"
+request=$(curl --fail --silent --show-error -b "$ownerjar" -H 'Content-Type: application/json' \
+  -d "{\"username\":\"$guest\"}" http://localhost:8081/api/social/friend-requests) || fail "send friend request"
+request_id=$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' <<<"$request" | head -1)
+test -n "$request_id" || fail "friend request returned no id"
+accepted=$(status_of -b "$guestjar" -X POST --data '' "http://localhost:8081/api/social/friend-requests/$request_id/accept")
+test "$accepted" = "400" || fail "an accept form post without the header answered $accepted, expected 400"
+accepted=$(status_of -b "$guestjar" -X POST -H 'X-Requested-With: chat-web' "http://localhost:8081/api/social/friend-requests/$request_id/accept")
+test "$accepted" = "204" || fail "accept with the header answered $accepted, expected 204"
+out=$(status_of -b "$guestjar" -X POST --data '' http://localhost:8081/api/identity/sign-out)
+test "$out" = "400" || fail "a sign-out form post without the header answered $out, expected 400"
+out=$(status_of -b "$guestjar" -c "$guestjar" -X POST -H 'X-Requested-With: chat-web' http://localhost:8081/api/identity/sign-out)
+test "$out" = "204" || fail "sign-out with the header answered $out, expected 204"
+rm -f "$ownerjar" "$guestjar"
+ok "custom header: form posts refused, join, accept and sign-out work with it through the proxy"
 
 # ADR-0028, INV-99: a reset request is queued in the database and sent over SMTP to the bundled Mailpit, with an absolute link.
 mail="reset$RANDOM@example.com"

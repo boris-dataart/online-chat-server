@@ -208,7 +208,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         using var signOut = await Send(HttpMethod.Post, "/api/identity/sign-out", token, requestedWith: requestedWith);
 
         Assert.Equal(HttpStatusCode.BadRequest, signOut.StatusCode);
-        Assert.Equal("identity.sign_out_header_required", await ProblemCode(signOut));
+        Assert.Equal("custom_header_required", await ProblemCode(signOut));
         Assert.False(signOut.Headers.Contains("Set-Cookie"), "a refused sign-out must not clear the cookie");
         using var me = await Get("/api/identity/me", token);
         Assert.Equal(HttpStatusCode.OK, me.StatusCode);

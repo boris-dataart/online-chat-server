@@ -81,8 +81,7 @@ export function createIdentityApi(http: HttpClient): IdentityApi {
   return {
     register: (request) => http.request(`${base}/register`, { method: 'POST', body: request, anonymous: true }),
     signIn: (request) => http.request(`${base}/sign-in`, { method: 'POST', body: request, anonymous: true }),
-    // The server refuses sign-out without this marker header, so a form on another origin cannot end the session (INV-24).
-    signOut: () => http.request(`${base}/sign-out`, { method: 'POST', headers: { 'X-Requested-With': 'chat-web' } }),
+    signOut: () => http.request(`${base}/sign-out`, { method: 'POST' }),
     me: () => http.request(`${base}/me`),
     sessions: () => http.request(`${base}/sessions`),
     revokeSession: (id) => http.request(`${base}/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),

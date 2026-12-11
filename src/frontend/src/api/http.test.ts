@@ -1,7 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from './errors';
 import { createHttpClient, type FetchLike } from './http';
+import { createAttachmentsApi } from './attachments';
 import { createIdentityApi } from './identity';
+import { createRoomsApi } from './rooms';
+import { createSocialApi } from './social';
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/problem+json' } });
@@ -121,16 +124,46 @@ describe('identity api', () => {
     );
   });
 
-  it('INV24_sends_the_custom_header_on_sign_out_only', async () => {
+  it('INV24_sends_the_custom_header_on_every_call_that_changes_something_and_not_on_reads', async () => {
     const fetchMock = fakeFetch(() => new Response(null, { status: 204 }));
-    const api = createIdentityApi(createHttpClient(fetchMock));
+    const http = createHttpClient(fetchMock);
+    const identity = createIdentityApi(http);
+    const rooms = createRoomsApi(http);
+    const social = createSocialApi(http);
+    const id = '0193d1f0-aaaa-7bbb-8ccc-000000000001';
 
-    await api.revokeSession('0193d1f0-aaaa-7bbb-8ccc-000000000001');
-    await api.changePassword({ currentPassword: 'old-pass-1', newPassword: 'new-pass-2' });
-    await api.signIn({ email: 'a@b.co', password: 'pw-123456', keepSignedIn: true });
+    // The body-less POSTs a form on another origin could otherwise reach (ADR-0029), then a JSON one and a DELETE.
+    await identity.signOut();
+    await rooms.join(id);
+    await rooms.leave(id);
+    await social.acceptFriendRequest(id);
+    await social.declineFriendRequest(id);
+    await identity.changePassword({ currentPassword: 'old-pass-1', newPassword: 'new-pass-2' });
+    await identity.revokeSession(id);
+    expect(fetchMock).toHaveBeenCalledTimes(7);
     for (const call of fetchMock.mock.calls) {
+      expect(call[1]?.headers, call[0]).toMatchObject({ 'X-Requested-With': 'chat-web' });
+    }
+
+    fetchMock.mockClear();
+    await identity.me();
+    await rooms.join(id).then(() => rooms.mine());
+    const reads = fetchMock.mock.calls.filter((call) => (call[1]?.method ?? 'GET') === 'GET');
+    expect(reads.length).toBeGreaterThan(0);
+    for (const call of reads) {
       expect((call[1]?.headers ?? {}) as Record<string, string>).not.toHaveProperty('X-Requested-With');
     }
+  });
+
+  it('INV24_a_file_upload_carries_the_custom_header_and_lets_the_browser_set_the_content_type', async () => {
+    const fetchMock = fakeFetch(
+      () => new Response(JSON.stringify({ id: 'a' }), { status: 201, headers: { 'Content-Type': 'application/json' } }),
+    );
+    await createAttachmentsApi(createHttpClient(fetchMock)).upload('c1', new File(['x'], 'x.txt'), null);
+
+    const headers = lastInit(fetchMock).headers as Record<string, string>;
+    expect(headers).toMatchObject({ 'X-Requested-With': 'chat-web' });
+    expect(headers).not.toHaveProperty('Content-Type');
   });
 
   it('deletes the account with the password in a DELETE body', async () => {

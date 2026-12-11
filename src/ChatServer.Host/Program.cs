@@ -69,6 +69,7 @@ app.UseTrustedProxyHeaders();
 app.UseAuthRateLimiting();
 app.UseAuthentication();
 app.UseAuthorization();
+app.UseCustomHeaderGuard();
 
 app.UseFastEndpoints(c =>
 {

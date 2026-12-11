@@ -12,8 +12,6 @@ export interface RequestOptions {
    * must not be reported as "the session ended".
    */
   anonymous?: boolean;
-  /** Extra request headers, for the few endpoints that require a marker header (sign-out, INV-24). */
-  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -24,6 +22,14 @@ export interface HttpClient {
 }
 
 /**
+ * Marker the server requires on a POST that is not JSON (sign-out, room join and leave, friend-request accept and decline,
+ * file upload; INV-24, ADR-0029). A form on another port or sub-domain of the same site can post to the API with the
+ * session cookie, but it cannot add a header, so this proves the call came from our own page. Sent on every call that
+ * changes something, so a new body-less endpoint needs no client change.
+ */
+const REQUESTED_WITH_HEADER = { 'X-Requested-With': 'chat-web' } as const;
+
+/**
  * JSON over fetch. The session lives in the HttpOnly `chat_session` cookie (ADR-0005), so the client
  * never sees a token: every call is same-origin and sends cookies.
  */
@@ -31,8 +37,9 @@ export function createHttpClient(fetchImpl: FetchLike): HttpClient {
   const listeners = new Set<() => void>();
 
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { method = 'GET', body, form, anonymous = false, headers: extraHeaders, signal } = options;
-    const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders };
+    const { method = 'GET', body, form, anonymous = false, signal } = options;
+    const headers: Record<string, string> = { Accept: 'application/json' };
+    if (method !== 'GET') Object.assign(headers, REQUESTED_WITH_HEADER);
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (signal) init.signal = signal;
     if (form !== undefined) {
