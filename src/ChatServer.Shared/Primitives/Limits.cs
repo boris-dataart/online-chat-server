@@ -50,4 +50,7 @@ public static class Limits
     /// <summary>Keyset history page size (INV-05).</summary>
     public const int DefaultHistoryPageSize = 50;
     public const int MaxHistoryPageSize = 100;
+
+    /// <summary>Unread counts stop here per conversation (spec §8.4).</summary>
+    public const int MaxUnreadCount = 100;
 }

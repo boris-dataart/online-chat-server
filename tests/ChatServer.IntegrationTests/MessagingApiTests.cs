@@ -424,6 +424,34 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV83_unread_count_stops_at_100_and_counts_only_messages_after_the_marker()
+    {
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        var owner = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, bob);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+
+        MessageView? third = null;
+        for (var i = 1; i <= 105; i++)
+        {
+            var sent = await _w.SendAsync(alice, dm.Id, $"m{i}");
+            third = i == 3 ? sent : third;
+        }
+
+        await _w.SendAsync(owner, room.Id, "r1");
+        await _w.SendAsync(owner, room.Id, "r2");
+
+        var unread = await UnreadAsync(bob);
+        Assert.Equal(Limits.MaxUnreadCount, Assert.Single(unread.Conversations, c => c.ConversationId == dm.Id).Count);
+        Assert.Equal(2, Assert.Single(unread.Conversations, c => c.ConversationId == room.Id).Count);
+
+        using var mark = await bob.Http.PutAsJsonAsync(new Uri($"/api/messaging/conversations/{dm.Id}/read", UriKind.Relative), new { lastReadMessageId = third!.Id }, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.NoContent, mark.StatusCode);
+        Assert.Equal(Limits.MaxUnreadCount, Assert.Single((await UnreadAsync(bob)).Conversations, c => c.ConversationId == dm.Id).Count);
+    }
+
+    [Fact]
     public async Task Read_marker_only_moves_forward_and_own_messages_are_never_unread()
     {
         var (alice, bob, dm) = await FriendsWithDmAsync();
