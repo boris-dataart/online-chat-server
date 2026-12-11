@@ -13,12 +13,12 @@ Audit `git diff main...HEAD`. If it is empty, audit the repository as it stands.
 Judge every finding against this hierarchy (a higher source wins, see `CLAUDE.md`):
 
 1. `docs/spec.md`, including §8 "Implementation Clarifications" and Appendix A.
-2. `docs/invariants.md` (`INV-xx` rules, their enforcement points and the "Known gaps" list).
+2. `docs/invariants.md` (`INV-xx` rules, their enforcement points and the "Known gaps" and "Accepted trade-offs" lists).
 3. `docs/architecture/` and `docs/adr/` (especially ADR-0004 SignalR, ADR-0005 sessions, ADR-0006 module communication, ADR-0007 local storage, ADR-0009 paging, ADR-0012 hub revocation, ADR-0014 sessions survive password change, ADR-0015 outbox/inbox).
 4. Code and tests.
 
 Do not report as new defects:
-- anything already listed under "Known gaps" in `docs/invariants.md` (mention it only if the diff makes it worse);
+- anything already listed under "Known gaps" or "Accepted trade-offs" in `docs/invariants.md` (mention it only if the diff makes it worse);
 - behaviour that spec §8 or an accepted ADR explicitly chooses (for example: password change ends no session; authored messages in other rooms and DMs survive account deletion);
 - Jabber/XMPP, which is out of scope for now (ADR-0010).
 
