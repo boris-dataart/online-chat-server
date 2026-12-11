@@ -39,10 +39,41 @@ public sealed class StaleEventRetryTests(ChatServerFixture fx)
         var pending = await JsonAsync(await GetAsync(invitee.Client, "/api/rooms/invitations"));
         Assert.Contains(pending.EnumerateArray(), i => i.GetProperty("roomId").GetGuid() == roomId);
 
-        // While the ban stands, the same event still withdraws the invitation.
+        // While a ban stands, a new ban event (a new event id) withdraws the invitation.
         AssertStatus(HttpStatusCode.NoContent, await PostAsync(invitee.Client, "/api/social/bans", new { userId = inviter.Id.Value }));
         var after = await JsonAsync(await GetAsync(invitee.Client, "/api/rooms/invitations"));
         Assert.DoesNotContain(after.EnumerateArray(), i => i.GetProperty("roomId").GetGuid() == roomId);
+    }
+
+    [Fact]
+    public async Task INV97_a_replayed_UserBanned_is_applied_once_by_the_invitation_withdrawal()
+    {
+        using var inviter = await _host.NewUserAsync();
+        using var invitee = await _host.NewUserAsync();
+        var created = await PostAsync(inviter.Client, "/api/rooms", new { name = $"replay-{Guid.NewGuid():N}"[..20], description = "", visibility = "private" });
+        AssertStatus(HttpStatusCode.Created, created);
+        var roomId = (await JsonAsync(created)).GetProperty("id").GetGuid();
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(inviter.Client, $"/api/rooms/{roomId}/invitations", new { userId = invitee.Id.Value }));
+
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(invitee.Client, "/api/social/bans", new { userId = inviter.Id.Value }));
+        var e = Events.Of<UserBanned>().Last(x => x.BannedBy == invitee.Id && x.BannedUser == inviter.Id);
+        Assert.Equal(1L, await fx.ScalarAsync<long>("SELECT count(*) FROM rooms.inbox_messages WHERE event_id = $1", e.EventId));
+
+        // A row that appears after the first delivery survives a duplicate delivery of the same event.
+        await fx.ExecuteAsync(
+            "INSERT INTO rooms.room_invitations (id, room_id, invitee_id, inviter_id, created_at) VALUES ($1, $2, $3, $4, now())",
+            Guid.CreateVersion7(), roomId, invitee.Id.Value, inviter.Id.Value);
+        await fx.ExecuteAsync(
+            "UPDATE social.outbox_messages SET processed_at = NULL, completed_handlers = '{}', next_attempt_at = $2 WHERE id = $1",
+            e.EventId, DateTimeOffset.UtcNow.AddMinutes(-1));
+        await using (var scope = Factory.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetServices<ChatServer.Shared.Outbox.IOutboxProcessor>()
+                .Single(p => p.Schema == "social").ProcessDueAsync(Ct);
+        }
+
+        Assert.Equal(1L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM rooms.room_invitations WHERE room_id = $1 AND invitee_id = $2", roomId, invitee.Id.Value));
     }
 
     [Fact]
