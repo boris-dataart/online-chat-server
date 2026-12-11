@@ -7,7 +7,7 @@ import {
   validateUsername,
 } from './validation';
 
-describe('validateUsername (spec §8.1: 3–32 of letters, digits, _ . -)', () => {
+describe('validateUsername (ADR-0029 §1: 3–32 of letters, digits, _ . -)', () => {
   it.each(['abc', 'a'.repeat(32), 'john.doe', 'x_y-z', 'ABC123', '  bob  '])('accepts %j', (name) => {
     expect(validateUsername(name)).toBeUndefined();
   });

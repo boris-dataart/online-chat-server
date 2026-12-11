@@ -13,7 +13,7 @@ using Microsoft.Extensions.Hosting;
 namespace ChatServer.IntegrationTests;
 
 /// <summary>
-/// INV-101 (ADR-0031; spec §8.4 sets no retention): a draft not attached to a message within the retention window is deleted. The Host's polling loop is off in tests
+/// INV-101 (ADR-0031; the spec and ADR-0029 set no retention): a draft not attached to a message within the retention window is deleted. The Host's polling loop is off in tests
 /// (<c>Attachments:DraftSweepEnabled=false</c>), so each test drives one sweep by hand and ages rows with SQL.
 /// </summary>
 public sealed class DraftUploadSweepTests(ChatServerFixture fx)

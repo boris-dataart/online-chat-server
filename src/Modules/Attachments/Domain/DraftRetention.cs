@@ -3,7 +3,7 @@ using System.Linq.Expressions;
 namespace ChatServer.Modules.Attachments.Domain;
 
 /// <summary>
-/// Approved rule (ADR-0031; spec §8.4 sets no retention): a draft that is not attached to a message within <c>Attachments:DraftRetentionHours</c> is deleted.
+/// Approved rule (ADR-0031; the spec and ADR-0029 set no retention): a draft that is not attached to a message within <c>Attachments:DraftRetentionHours</c> is deleted.
 /// A draft is a row with no <see cref="Attachment.MessageId"/>. Rows with a message are never touched (INV-53).
 /// </summary>
 internal static class DraftRetention

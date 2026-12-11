@@ -18,7 +18,7 @@ public sealed class AttachmentStorageOptions
 
     public long MaxImageBytes { get; set; } = Limits.MaxImageBytes;
 
-    /// <summary>A draft not attached to a message within this many hours is deleted (ADR-0031; spec §8.4 sets no retention). Default 24.</summary>
+    /// <summary>A draft not attached to a message within this many hours is deleted (ADR-0031; the spec and ADR-0029 set no retention). Default 24.</summary>
     public int DraftRetentionHours { get; set; } = 24;
 
     /// <summary>How often the draft sweep runs.</summary>

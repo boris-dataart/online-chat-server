@@ -3,7 +3,7 @@ using Microsoft.Extensions.Options;
 namespace ChatServer.Host.Infrastructure.RateLimiting;
 
 /// <summary>
-/// Bound from <c>RateLimiting</c>. Per-client-IP request budgets for the authentication endpoints (spec §8.1, ADR-0026).
+/// Bound from <c>RateLimiting</c>. Per-client-IP request budgets for the authentication endpoints (ADR-0029 §1, ADR-0026).
 /// Each group has its own budget per fixed window.
 /// </summary>
 /// <remarks>

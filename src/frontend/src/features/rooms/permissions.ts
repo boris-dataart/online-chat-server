@@ -3,7 +3,7 @@ import type { MemberRole, MyRole, RoomView } from '../../api/rooms';
 
 /**
  * What the signed-in user may do in a room. This mirrors the server's RoomPolicy
- * (src/Modules/Rooms/Domain/RoomPolicy.cs, INV-62..65, spec §2.4.7 and §8.3) only to hide controls
+ * (src/Modules/Rooms/Domain/RoomPolicy.cs, INV-62..65, spec §2.4.7 and ADR-0029 §3) only to hide controls
  * that would be refused. The server stays authoritative: every call can still fail with 403/404.
  */
 export interface Target {
@@ -25,7 +25,7 @@ export function canLeave(myRole: MyRole): boolean {
   return myRole === 'Member' || myRole === 'Admin';
 }
 
-/** Any member may invite, but invitations exist for private rooms only (spec §8.3). */
+/** Any member may invite, but invitations exist for private rooms only (ADR-0029 §3). */
 export function canInvite(room: Pick<RoomView, 'visibility'>, myRole: MyRole): boolean {
   return room.visibility === 'Private' && myRole !== 'None';
 }
@@ -46,7 +46,7 @@ export function canRevokeAdmin(myRole: MyRole, myId: string, target: Target): bo
   return canModerate(myRole) && target.role === 'Admin' && target.userId !== myId;
 }
 
-/** Only the author edits a message (INV-81), and nothing can change in a read-only chat (spec §8.4). */
+/** Only the author edits a message (INV-81), and nothing can change in a read-only chat (ADR-0029 §4). */
 export function canEditMessage(message: { authorId: string }, myId: string, access: ConversationAccess): boolean {
   return access === 'readwrite' && message.authorId === myId;
 }

@@ -25,7 +25,7 @@ dotnet run --project tests/ChatServer.LoadTests --configuration Release -- --sce
 ```
 
 The override `docker-compose.loadtest.yml` sets `RateLimiting__Enabled=false`. The harness registers and signs in every user from one
-address, which the per-IP limits on authentication endpoints (spec §8.1, ADR-0026) would refuse with 429. Never use it for a deployment.
+address, which the per-IP limits on authentication endpoints (ADR-0029 §1, ADR-0026) would refuse with 429. Never use it for a deployment.
 
 | Option | Default | Meaning |
 |---|---|---|

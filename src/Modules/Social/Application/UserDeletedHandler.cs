@@ -8,7 +8,7 @@ namespace ChatServer.Modules.Social.Application;
 
 /// <summary>
 /// INV-25: drops the deleted user's friend requests, friendships and bans. Existing direct conversations
-/// are kept (spec §2.1.5, §8.1); with no friendship left they become read-only (spec §2.3.6).
+/// are kept (spec §2.1.5, ADR-0029 §1); with no friendship left they become read-only (spec §2.3.6).
 /// Idempotent through the inbox marker (INV-97); the <see cref="FriendshipEnded"/> notifications are written to the
 /// outbox in the same transaction as the deletes (INV-95).
 /// </summary>

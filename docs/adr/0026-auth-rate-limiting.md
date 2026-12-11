@@ -3,7 +3,7 @@
 - **Status:** Accepted, 2026-12-11. Extends [ADR-0003](0003-fastendpoints-http-api.md) (the `Error` union gains one case) and builds on the client-IP rule of [ADR-0016](0016-web-client-container.md). Narrows the Known gap "No rate limiting or lockout" to "No per-account lockout" (issue #29).
 
 ## Context
-Nothing slowed down password guessing, reset-request spam or account-delete attempts. Spec §8.1 now says: "Authentication endpoints are limited per client IP; excess requests get 429 with `Retry-After`." Three facts shape the design:
+Nothing slowed down password guessing, reset-request spam or account-delete attempts. The requirement is: authentication endpoints are limited per client IP, and excess requests get 429 with `Retry-After`. Three facts shape the design:
 
 - Behind Docker Desktop every browser reaches the API from one gateway address (the proxy-address trade-off, ADR-0020). A per-IP limit is then a limit for the whole network, and INV-01 wants 300 users able to sign in.
 - The client IP is only trustworthy from the trusted proxy (`ForwardedHeaders:TrustedProxy`, INV-28). A raw `X-Forwarded-For` lets the caller pick its own bucket.

@@ -3,7 +3,7 @@ import { Limits } from '../../limits';
 const encoder = new TextEncoder();
 
 /**
- * Size of `text` as the server measures it: UTF-8 bytes (spec §8.4, INV-10). JS `.length` counts UTF-16 code
+ * Size of `text` as the server measures it: UTF-8 bytes (ADR-0029 §4, INV-10). JS `.length` counts UTF-16 code
  * units, which under-counts "€" (1 unit, 3 bytes) and emoji (2 units, 4 bytes). A lone surrogate encodes as
  * U+FFFD (3 bytes), the same replacement .NET's UTF-8 encoder makes.
  */

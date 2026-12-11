@@ -3,7 +3,7 @@ using ChatServer.Host.Infrastructure.RateLimiting;
 
 namespace ChatServer.UnitTests;
 
-/// <summary>INV-98: per-client-IP limits on authentication endpoints (spec §8.1, ADR-0026).</summary>
+/// <summary>INV-98: per-client-IP limits on authentication endpoints (ADR-0029 §1, ADR-0026).</summary>
 public sealed class AuthRateLimitingTests
 {
     private static readonly IPAddress Alice = IPAddress.Parse("203.0.113.1");

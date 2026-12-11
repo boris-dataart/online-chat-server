@@ -11,7 +11,7 @@ namespace ChatServer.Modules.Attachments.Application;
 
 /// <summary>
 /// Deletes drafts that were uploaded but never attached to a message within <see cref="AttachmentStorageOptions.DraftRetentionHours"/>
-/// (user-approved rule, ADR-0031; spec §8.4 does not state it yet; ADR-0007; supersedes the "future cleanup sweep" of ADR-0013).
+/// (user-approved rule, ADR-0031; neither the spec nor ADR-0029 states it yet; ADR-0007; supersedes the "future cleanup sweep" of ADR-0013).
 /// <list type="bullet">
 /// <item><b>Row first, file second (INV-54).</b> The rows are deleted and committed before any file is touched. A crash or a failed file
 /// delete leaves an orphan file, which nothing can reach, never a row that points at missing bytes. A failed file delete is logged.</item>

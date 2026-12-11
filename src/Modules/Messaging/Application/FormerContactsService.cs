@@ -26,7 +26,7 @@ internal static class FormerContactReason
 }
 
 /// <summary>
-/// Lists the caller's personal chats that are not with a current friend (issue #22, spec §2.3.6, §8.2, §8.4, ADR-0025).
+/// Lists the caller's personal chats that are not with a current friend (issue #22, spec §2.3.6, ADR-0029 §2, ADR-0029 §4, ADR-0025).
 /// Messaging owns the chats and asks Social, per peer and in one batch, for their state through
 /// <see cref="IDirectChatPolicy"/>; there is no cross-schema query and no stored copy of the friendship.
 /// Fail closed (INV-52): a state that cannot be read, or that Social did not report, lists nothing.
@@ -84,7 +84,7 @@ internal sealed partial class FormerContactsService(
                 continue;
             }
 
-            // An account that no longer exists is not in the directory: its chat stays under the tombstone name (spec §8.1).
+            // An account that no longer exists is not in the directory: its chat stays under the tombstone name (ADR-0029 §1).
             var name = names.TryGetValue(peer, out var summary) ? summary.Username : UserSummary.DeletedUserName;
             contacts.Add(new FormerContactDto(chat.Id, peerId, name, reason));
         }

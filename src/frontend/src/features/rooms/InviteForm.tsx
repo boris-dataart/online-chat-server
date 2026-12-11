@@ -32,7 +32,7 @@ export function describeInviteError(error: unknown): string {
   return describeError(error);
 }
 
-/** "Invite by username [____] [Send invite]" (Appendix A). Any member of a private room may invite (spec §8.3). */
+/** "Invite by username [____] [Send invite]" (Appendix A). Any member of a private room may invite (ADR-0029 §3). */
 export function InviteForm({ roomId, onInvited }: { roomId: string; onInvited?: () => void }) {
   const { rooms } = useApi();
   const [username, setUsername] = useState('');

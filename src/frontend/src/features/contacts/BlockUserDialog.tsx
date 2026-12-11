@@ -1,6 +1,6 @@
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
 
-/** Confirms a user-to-user ban and lists what it does (spec §2.3.5, §8.2, INV-41). */
+/** Confirms a user-to-user ban and lists what it does (spec §2.3.5, ADR-0029 §2, INV-41). */
 export function BlockUserDialog({
   username,
   onConfirm,

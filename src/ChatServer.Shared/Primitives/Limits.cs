@@ -51,6 +51,6 @@ public static class Limits
     public const int DefaultHistoryPageSize = 50;
     public const int MaxHistoryPageSize = 100;
 
-    /// <summary>Unread counts stop here per conversation (spec §8.4).</summary>
+    /// <summary>Unread counts stop here per conversation (ADR-0029 §4).</summary>
     public const int MaxUnreadCount = 100;
 }

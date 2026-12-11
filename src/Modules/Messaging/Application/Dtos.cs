@@ -8,7 +8,7 @@ namespace ChatServer.Modules.Messaging.Application;
 /// </summary>
 internal sealed record ConversationDto(Guid Id, string Kind, Guid? RoomId, Guid? OtherUserId, string Access, string? Reason = null);
 
-/// <summary>A personal chat that exists but is not with a current friend. <c>Username</c> is "Deleted user" for a removed account (spec §8.1).</summary>
+/// <summary>A personal chat that exists but is not with a current friend. <c>Username</c> is "Deleted user" for a removed account (ADR-0029 §1).</summary>
 internal sealed record FormerContactDto(Guid ConversationId, Guid UserId, string Username, string Reason);
 
 internal sealed record FormerContactsDto(IReadOnlyList<FormerContactDto> Contacts);

@@ -8,7 +8,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace ChatServer.IntegrationTests;
 
 /// <summary>
-/// INV-98 (spec §8.1, ADR-0026): authentication endpoints are limited per client IP; the request after the limit gets 429
+/// INV-98 (ADR-0029 §1, ADR-0026): authentication endpoints are limited per client IP; the request after the limit gets 429
 /// with <c>Retry-After</c>. The fixture turns the limiter off for the rest of the suite (everything signs in from loopback),
 /// so each test here switches it on with a small limit. The client IP is the trusted proxy's <c>X-Forwarded-For</c> (INV-28).
 /// </summary>
