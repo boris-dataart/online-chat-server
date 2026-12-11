@@ -5,7 +5,7 @@ using Microsoft.EntityFrameworkCore.Migrations;
 namespace ChatServer.Modules.Rooms.Infrastructure.Persistence.Migrations;
 
 /// <summary>
-/// ADR-0036: an invitation stands only while its inviter is a member. Invitations sent by someone who had already left or
+/// ADR-0037: an invitation stands only while its inviter is a member. Invitations sent by someone who had already left or
 /// been removed before that rule existed are withdrawn once here; from now on leaving and removal withdraw them as they
 /// happen. A ban outranks a stale membership row (INV-66), so a banned inviter counts as gone too.
 /// </summary>

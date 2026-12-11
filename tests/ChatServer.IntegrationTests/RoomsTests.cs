@@ -278,7 +278,7 @@ public sealed class RoomsTests(ChatServerFixture fx)
             AssertStatus(HttpStatusCode.NoContent, await PostAsync(inviter.Client, $"/api/rooms/{roomId}/invitations", new { username = invitee.Username }));
         }
 
-        // Rows as the code before ADR-0036 could leave them, built in a transaction that is rolled back, so the delete,
+        // Rows as the code before ADR-0037 could leave them, built in a transaction that is rolled back, so the delete,
         // which spans the whole table, leaves the rest of the shared database as it was.
         await using var connection = await fx.OpenAsync();
         await using var tx = await connection.BeginTransactionAsync(TestContext.Current.CancellationToken);

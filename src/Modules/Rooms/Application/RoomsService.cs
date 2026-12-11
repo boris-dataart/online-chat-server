@@ -683,7 +683,7 @@ internal sealed class RoomsService(
     // ---- helpers --------------------------------------------------------------------------
 
     /// <summary>
-    /// An invitation stands only while its inviter is a member (ADR-0036, INV-69): one who leaves or is removed takes their
+    /// An invitation stands only while its inviter is a member (ADR-0037, INV-69): one who leaves or is removed takes their
     /// pending invitations to the room with them, as a deleted account already does. Run under the room lock, so no
     /// invitation from them can be added meanwhile. Returns the invitees, who are told their list changed.
     /// </summary>

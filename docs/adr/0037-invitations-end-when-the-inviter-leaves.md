@@ -1,4 +1,4 @@
-# ADR-0036: A room invitation ends when its inviter leaves the room
+# ADR-0037: A room invitation ends when its inviter leaves the room
 
 - **Status:** Accepted, 2026-12-12. Adds a rule next to the invitation bullets of [ADR-0029](0029-implementation-clarifications.md) §3; supersedes nothing.
 
