@@ -219,6 +219,44 @@ public sealed class RoomsTests(ChatServerFixture fx)
         Assert.Equal(0, (await JsonAsync(await GetAsync(owner.Client, $"/api/rooms/{roomId}/invitations"))).GetArrayLength());
     }
 
+    [Fact]
+    public async Task INV69_removing_a_member_withdraws_the_invitations_they_sent_and_only_those()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        using var invitedByMember = await _host.NewUserAsync();
+        using var invitedByOwner = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner, "private");
+        await JoinInvitedAsync(owner, member, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(member.Client, $"/api/rooms/{roomId}/invitations", new { username = invitedByMember.Username }));
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(owner.Client, $"/api/rooms/{roomId}/invitations", new { username = invitedByOwner.Username }));
+
+        AssertStatus(HttpStatusCode.NoContent, await DeleteAsync(owner.Client, $"/api/rooms/{roomId}/members/{member.Id.Value}"));
+
+        var left = Assert.Single((await JsonAsync(await GetAsync(owner.Client, $"/api/rooms/{roomId}/invitations"))).EnumerateArray());
+        Assert.Equal(invitedByOwner.Id.Value, left.GetProperty("inviteeId").GetGuid());
+        Assert.Equal(0, (await JsonAsync(await GetAsync(invitedByMember.Client, "/api/rooms/invitations"))).GetArrayLength());
+        AssertStatus(HttpStatusCode.NotFound, await PostAsync(invitedByMember.Client, $"/api/rooms/{roomId}/join"));
+        await JoinAsync(invitedByOwner, roomId);
+    }
+
+    [Fact]
+    public async Task INV69_leaving_a_room_withdraws_the_invitations_you_sent()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        using var invitee = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner, "private");
+        await JoinInvitedAsync(owner, member, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(member.Client, $"/api/rooms/{roomId}/invitations", new { username = invitee.Username }));
+
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(member.Client, $"/api/rooms/{roomId}/leave"));
+
+        Assert.Equal(0, (await JsonAsync(await GetAsync(owner.Client, $"/api/rooms/{roomId}/invitations"))).GetArrayLength());
+        Assert.Equal(0, (await JsonAsync(await GetAsync(invitee.Client, "/api/rooms/invitations"))).GetArrayLength());
+        AssertStatus(HttpStatusCode.NotFound, await PostAsync(invitee.Client, $"/api/rooms/{roomId}/join"));
+    }
+
     private static async Task JoinInvitedAsync(SeededUser owner, SeededUser user, Guid roomId)
     {
         AssertStatus(HttpStatusCode.NoContent, await PostAsync(owner.Client, $"/api/rooms/{roomId}/invitations", new { username = user.Username }));

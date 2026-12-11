@@ -49,6 +49,7 @@ public sealed class EmailDeliveryTests(ChatServerFixture fx)
             s.AddScoped<IEmailSender>(sp => sp.GetRequiredService<FlakyRelay>());
         });
         var email = await RegisterAsync(host);
+        relay.Target = email;
 
         using var response = await PostAsync(host, "/api/identity/password-reset/request", new { email });
         Assert.Equal(System.Net.HttpStatusCode.Accepted, response.StatusCode);
@@ -171,14 +172,29 @@ public sealed class EmailDeliveryTests(ChatServerFixture fx)
     }
 
     /// <summary>A relay that refuses the first <c>failures</c> messages, like a provider outage.</summary>
+    /// <summary>
+    /// Fails the first <paramref name="failures"/> sends to <see cref="Target"/>. The drain delivers every due mail in the
+    /// shared database, including ones other tests left pending, so those are accepted and kept apart: they must neither
+    /// use up the failures nor show up in <see cref="Sent"/>.
+    /// </summary>
     private sealed class FlakyRelay(int failures) : IEmailSender
     {
         private int _remaining = failures;
 
+        public string? Target { get; set; }
+
         public List<EmailMessage> Sent { get; } = [];
+
+        public List<EmailMessage> OtherTestsMail { get; } = [];
 
         public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
         {
+            if (message.To != Target)
+            {
+                OtherTestsMail.Add(message);
+                return Task.CompletedTask;
+            }
+
             if (_remaining > 0)
             {
                 _remaining--;

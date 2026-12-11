@@ -371,6 +371,32 @@ public sealed class MembershipPushTests(ChatServerFixture fx) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task INV69_an_inviter_who_leaves_or_is_removed_pushes_InvitationsChanged_to_their_invitees()
+    {
+        var owner = await _w.UserAsync();
+        var leaver = await _w.UserAsync();
+        var removed = await _w.UserAsync();
+        var invitedByLeaver = await _w.UserAsync();
+        var invitedByRemoved = await _w.UserAsync();
+        var bystander = await _w.UserAsync();
+        var roomId = await CreateRoomViaApiAsync(owner, "Private");
+        await _w.AddRoomMemberAsync(roomId, leaver);
+        await _w.AddRoomMemberAsync(roomId, removed);
+        (await leaver.Http.PostAsJsonAsync(new Uri($"/api/rooms/{roomId}/invitations", UriKind.Relative), new { userId = invitedByLeaver.Id }, Ct)).EnsureSuccessStatusCode();
+        (await removed.Http.PostAsJsonAsync(new Uri($"/api/rooms/{roomId}/invitations", UriKind.Relative), new { userId = invitedByRemoved.Id }, Ct)).EnsureSuccessStatusCode();
+        var onBystander = await WatchAsync(bystander, "InvitationsChanged");
+
+        var onLeaverInvitee = await WatchAsync(invitedByLeaver, "InvitationsChanged");
+        (await leaver.Http.PostAsync(new Uri($"/api/rooms/{roomId}/leave", UriKind.Relative), null, Ct)).EnsureSuccessStatusCode();
+        Assert.Equal(roomId, (await onLeaverInvitee.NextAsync()).GetProperty("roomId").GetGuid());
+
+        var onRemovedInvitee = await WatchAsync(invitedByRemoved, "InvitationsChanged");
+        (await owner.Http.DeleteAsync(new Uri($"/api/rooms/{roomId}/members/{removed.Id}", UriKind.Relative), Ct)).EnsureSuccessStatusCode();
+        Assert.Equal(roomId, (await onRemovedInvitee.NextAsync()).GetProperty("roomId").GetGuid());
+        await onBystander.AssertQuietAsync(QuietWindow);
+    }
+
+    [Fact]
     public async Task INV41_a_refused_friend_request_pushes_nothing()
     {
         var alice = await _w.UserAsync();
