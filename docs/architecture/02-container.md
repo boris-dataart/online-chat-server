@@ -36,6 +36,7 @@ The browser only talks to `web`; `chatserver` also stays published on `:8080` fo
 With `ForwardedHeaders:TrustedProxy=web` (set by compose), Host takes the client IP from `X-Forwarded-For` on requests that come from the `web` container only (ADR-0016).
 Host also limits sign-in, register, password-reset, password-change and account-delete requests per client IP (INV-98, ADR-0026), using that same address; it is off only in `docker-compose.loadtest.yml`.
 Host also refuses a `POST` under `/api` that is not JSON unless it carries `X-Requested-With: chat-web` (INV-24, ADR-0033), so a form posted from another port or sub-domain of the same site cannot use the session cookie; nginx passes the header on.
+Host refuses any request under `/hubs` whose `Origin` is not on `Hub:AllowedOrigins` (`HUB_ALLOWED_ORIGIN`, default `http://localhost:${WEB_HTTP_PORT:-8081}`) with 403 before authentication (INV-24, ADR-0036), so such a page cannot open a hub connection either; nginx passes `Origin` on.
 
 There is one instance by design (ADR-0004): no SignalR backplane, and presence is kept in memory (ADR-0008).
 Migrations run at startup, one module schema at a time (ADR-0001).

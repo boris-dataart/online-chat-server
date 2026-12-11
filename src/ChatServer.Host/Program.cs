@@ -49,6 +49,7 @@ builder.Services.AddFastEndpoints(o =>
 
 // --- Realtime --------------------------------------------------------------------------------
 builder.Services.AddSignalR();
+builder.Services.AddHubOriginGuard(configuration);
 builder.Services.AddSingleton<ConversationSubscriptions>();
 builder.Services.AddSessionRevocation();
 builder.Services.AddSingleton<IRealtimeNotifier, HubRealtimeNotifier>();
@@ -66,6 +67,7 @@ if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
 }
 
 app.UseTrustedProxyHeaders();
+app.UseHubOriginGuard();
 app.UseAuthRateLimiting();
 app.UseAuthentication();
 app.UseAuthorization();
