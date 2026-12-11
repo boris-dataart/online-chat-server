@@ -45,9 +45,8 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
             return invalid;
         }
 
-        // Lock the user row and make sure the password did not change while we were hashing. A concurrent reset or
-        // change holds this lock while it revokes sessions, so a session created here is either seen and revoked by
-        // it, or never created (A-4).
+        // Lock the user row and make sure the password did not change while we were hashing, so a sign-in that
+        // verified an old password cannot succeed after a concurrent reset or change.
         await using var tx = await db.Database.BeginTransactionAsync(ct);
         var currentHash = await db.Database
             .SqlQuery<string>($"SELECT password_hash AS \"Value\" FROM identity.users WHERE id = {user.Id} FOR UPDATE")

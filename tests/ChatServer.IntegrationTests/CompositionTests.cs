@@ -33,7 +33,11 @@ public sealed class CompositionTests(ChatServerFixture fx)
         [typeof(SessionRevoked)] = ["ChatServer.Host.Realtime.SessionRevokedHandler"],
         [typeof(RoomDeleted)] = ["ChatServer.Modules.Messaging.Application.RoomDeletedHandler"],
         [typeof(RoomMemberRemoved)] = ["ChatServer.Modules.Messaging.Application.RoomMemberRemovedHandler"],
-        [typeof(UserBanned)] = ["ChatServer.Modules.Messaging.Application.DirectConversationStateNotifier"],
+        [typeof(UserBanned)] =
+        [
+            "ChatServer.Modules.Messaging.Application.DirectConversationStateNotifier",
+            "ChatServer.Modules.Rooms.Application.UserBannedHandler",
+        ],
         [typeof(FriendshipEnded)] = ["ChatServer.Modules.Messaging.Application.DirectConversationStateNotifier"],
         [typeof(ConversationDeleted)] = ["ChatServer.Modules.Attachments.Application.ConversationDeletedHandler"],
         [typeof(MessagePosted)] = ["ChatServer.Modules.Attachments.Application.MessagePostedHandler"],

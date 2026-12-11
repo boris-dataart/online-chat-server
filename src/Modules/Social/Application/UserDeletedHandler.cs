@@ -7,7 +7,7 @@ namespace ChatServer.Modules.Social.Application;
 
 /// <summary>
 /// INV-25: drops the deleted user's friend requests, friendships and bans. Existing direct conversations
-/// are kept (assumption A-1); with no friendship left they become read-only (A-2). Idempotent (ADR-0006).
+/// are kept (spec §2.1.5, §8.1); with no friendship left they become read-only (spec §2.3.6). Idempotent (ADR-0006).
 /// </summary>
 internal sealed class UserDeletedHandler(SocialDbContext db, IIntegrationEventPublisher events)
     : IIntegrationEventHandler<UserDeleted>

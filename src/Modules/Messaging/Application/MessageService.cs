@@ -255,7 +255,7 @@ internal sealed partial class MessageService(
             return forbidden;
         }
 
-        // A-3: hard delete. Replies keep their text and lose the quote via ON DELETE SET NULL (INV-84).
+        // Hard delete (spec §2.5.5: not required to be recoverable). Replies keep their text and lose the quote via ON DELETE SET NULL (INV-84).
         if (await db.Messages.Where(m => m.Id == messageId).ExecuteDeleteAsync(ct) == 0)
         {
             return MessageNotFound<Unit>(); // a concurrent delete won; publish and push only once
@@ -332,8 +332,8 @@ internal sealed partial class MessageService(
     }
 
     /// <summary>
-    /// Unread counts (capped at 100 per conversation) for the user's DMs and every conversation they have a marker in.
-    /// Rooms the user never opened are not listed: Messaging has no membership contract to enumerate them.
+    /// Unread counts (capped at 100 per conversation) for the user's DMs and the conversations of every room they are
+    /// in, including rooms they never opened (spec §2.7.1: no marker means everything is unread).
     /// </summary>
     public async Task<UnreadDto> UnreadAsync(UserId me, CancellationToken ct)
     {
@@ -345,8 +345,14 @@ internal sealed partial class MessageService(
             .Select(c => c.Id)
             .ToListAsync(ct);
 
+        var roomIds = (await rooms.GetRoomsOfAsync(me, ct)).Select(r => (Guid?)r.Value).ToList();
+        var inRooms = await db.Conversations.AsNoTracking()
+            .Where(c => c.Kind == ConversationKind.Room && roomIds.Contains(c.RoomId))
+            .Select(c => c.Id)
+            .ToListAsync(ct);
+
         var items = new List<UnreadItemDto>();
-        foreach (var id in markers.Keys.Union(directs))
+        foreach (var id in markers.Keys.Union(directs).Union(inRooms))
         {
             if (AccessRules.RequireRead(await access.GetAccessOrDenyAsync(new ConversationId(id), me, logger, ct)) is Fail)
             {
@@ -423,7 +429,7 @@ internal sealed partial class MessageService(
             return [];
         }
 
-        // One batch per page; a deleted author is simply absent and renders as the tombstone (A-1).
+        // One batch per page; a deleted author is simply absent and renders as the tombstone (spec §8.1).
         var names = await users.FindManyAsync([.. messages.Select(m => new UserId(m.AuthorId)).Distinct()], ct);
 
         var replyIds = messages.Where(m => m.ReplyToId is not null).Select(m => m.ReplyToId!.Value).Distinct().ToList();

@@ -268,7 +268,7 @@ public sealed class AttachmentsApiTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task A5_deleting_a_message_keeps_its_attachment_stored_and_downloadable_by_members()
+    public async Task INV53_deleting_a_message_keeps_its_attachment_stored_and_downloadable_by_members()
     {
         var (alice, bob, dm) = await FriendsWithDmAsync();
         var file = await UploadAsync(alice, dm.Id, "keep.bin", [5, 5]);

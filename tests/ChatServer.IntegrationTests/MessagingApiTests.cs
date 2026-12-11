@@ -15,7 +15,7 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
 {
     private readonly World _w = new(fx);
 
-    // --- INV-42 / INV-41 / A-2 -----------------------------------------------------------------
+    // --- INV-42 / INV-41 -----------------------------------------------------------------
 
     [Fact]
     public async Task INV42_direct_chat_can_be_opened_only_between_friends()
@@ -73,7 +73,7 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task A2_unfriending_without_a_ban_also_makes_the_dm_read_only()
+    public async Task INV42_unfriending_without_a_ban_also_makes_the_dm_read_only()
     {
         var alice = await _w.UserAsync();
         var bob = await _w.UserAsync();
@@ -402,6 +402,25 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
         using var mark = await bob.Http.PutAsJsonAsync(new Uri($"/api/messaging/conversations/{dm.Id}/read", UriKind.Relative), new { lastReadMessageId = latest.Id }, TestContext.Current.CancellationToken);
         Assert.Equal(HttpStatusCode.NoContent, mark.StatusCode);
         Assert.DoesNotContain((await UnreadAsync(bob)).Conversations, c => c.ConversationId == dm.Id && c.Count > 0);
+    }
+
+    [Fact]
+    public async Task INV83_a_room_the_member_never_opened_still_shows_unread_messages()
+    {
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var conversation = await _w.RoomConversationAsync(owner, roomId);
+        await _w.SendAsync(owner, conversation.Id, "hello room");
+
+        // The member has no read marker and never opened the room (spec §2.7.1).
+        var unread = await UnreadAsync(member);
+        Assert.Equal(1, Assert.Single(unread.Conversations, c => c.ConversationId == conversation.Id).Count);
+
+        // Losing the room means losing the indicator (INV-68).
+        await _w.RemoveRoomMemberAsync(roomId, member);
+        Assert.DoesNotContain((await UnreadAsync(member)).Conversations, c => c.ConversationId == conversation.Id);
     }
 
     [Fact]

@@ -12,7 +12,7 @@ namespace ChatServer.Modules.Messaging.Application;
 /// <see cref="ConversationDeleted"/> is published only after the delete has committed, so Attachments
 /// never removes files for a conversation that still exists (INV-54).
 /// INV-68: open tabs are told the conversation is gone and dropped from its group. <see cref="RoomMemberRemoved"/>
-/// arrives after this handler (A-10) and finds no conversation, so it cannot do that itself.
+/// arrives after this handler (spec §8.3) and finds no conversation, so it cannot do that itself.
 /// </summary>
 internal sealed partial class RoomDeletedHandler(
     MessagingDbContext db,

@@ -13,7 +13,7 @@ internal sealed class Message
 
     public required Guid ConversationId { get; init; }
 
-    /// <summary>No FK: users live in another schema. A deleted author renders as a tombstone (A-1).</summary>
+    /// <summary>No FK: users live in another schema. A deleted author renders as a tombstone (spec §8.1).</summary>
     public required Guid AuthorId { get; init; }
 
     public string? Text { get; set; }

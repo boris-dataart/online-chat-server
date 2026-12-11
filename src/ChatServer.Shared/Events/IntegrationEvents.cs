@@ -52,7 +52,7 @@ public sealed record MessagePosted(
     UserId AuthorId,
     IReadOnlyList<AttachmentId> AttachmentIds) : IntegrationEvent;
 
-/// <summary>Messaging: a message was hard-deleted (A-3). Its attachments stay stored (A-5). No consumer yet.</summary>
+/// <summary>Messaging: a message was hard-deleted (spec §2.5.5). Its attachments stay stored (spec §2.4.8, §8.4). No consumer yet.</summary>
 public sealed record MessageDeleted(ConversationId ConversationId, MessageId MessageId, UserId DeletedBy) : IntegrationEvent;
 
 /// <summary>Presence: a user's aggregated status changed (INV-04).</summary>

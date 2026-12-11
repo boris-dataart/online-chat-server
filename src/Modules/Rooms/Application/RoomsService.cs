@@ -31,6 +31,7 @@ internal sealed record InvitationView(Guid Id, Guid RoomId, string RoomName, Gui
 internal sealed class RoomsService(
     RoomsDbContext db,
     IUserDirectory users,
+    IDirectChatPolicy directChats,
     IIntegrationEventPublisher events,
     TimeProvider clock)
 {
@@ -187,7 +188,7 @@ internal sealed class RoomsService(
         }
 
         // The room row is already gone, so a lost RoomDeleted could never be retried: publish it first so the
-        // content purge (INV-70) cannot be skipped by a failing per-member handler (assumption A-10).
+        // content purge (INV-70) cannot be skipped by a failing per-member handler (spec §8.3).
         await events.PublishAsync(new RoomDeleted(new RoomId(roomId)), ct);
         foreach (var id in memberIds)
         {
@@ -417,6 +418,13 @@ internal sealed class RoomsService(
         if (target is null)
         {
             return Result.Fail<Unit>(new NotFoundError("rooms.user_not_found", "User not found."));
+        }
+
+        // Spec §2.3.5: a user-to-user ban blocks contact "in any way", and an invitation is contact.
+        // Same answer whichever side banned, as for friend requests.
+        if (await directChats.GetStateAsync(actor, target.Id, ct) == DirectChatState.Frozen)
+        {
+            return Result.Fail<Unit>(new ForbiddenError("rooms.contact_blocked", "You cannot invite this user."));
         }
 
         if (await db.Bans.AnyAsync(b => b.RoomId == roomId && b.UserId == target.Id.Value, ct))

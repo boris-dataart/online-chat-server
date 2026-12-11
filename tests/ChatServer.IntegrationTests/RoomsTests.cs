@@ -137,6 +137,33 @@ public sealed class RoomsTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV41_a_user_ban_blocks_room_invitations_both_ways_and_withdraws_pending_ones()
+    {
+        using var a = await _host.NewUserAsync();
+        using var b = await _host.NewUserAsync();
+        var roomOfA = await CreateRoomAsync(a, "private");
+        var roomOfB = await CreateRoomAsync(b, "private");
+        var sharedRoom = await CreateRoomAsync(a);
+        await JoinAsync(b, sharedRoom);
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(a.Client, $"/api/rooms/{roomOfA}/invitations", new { userId = b.Id.Value }));
+
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(b.Client, "/api/social/bans", new { userId = a.Id.Value }));
+
+        var pending = await JsonAsync(await GetAsync(b.Client, "/api/rooms/invitations"));
+        Assert.DoesNotContain(pending.EnumerateArray(), i => i.GetProperty("roomId").GetGuid() == roomOfA);
+        var fromBanned = await PostAsync(a.Client, $"/api/rooms/{roomOfA}/invitations", new { userId = b.Id.Value });
+        var fromBanner = await PostAsync(b.Client, $"/api/rooms/{roomOfB}/invitations", new { userId = a.Id.Value });
+        AssertStatus(HttpStatusCode.Forbidden, fromBanned);
+        AssertStatus(HttpStatusCode.Forbidden, fromBanner);
+        Assert.Equal("rooms.contact_blocked", await ProblemCodeAsync(fromBanned));
+        Assert.Equal("rooms.contact_blocked", await ProblemCodeAsync(fromBanner));
+
+        // Spec §2.4.8 ties room access to room bans only: a shared membership survives the user ban.
+        var members = await JsonAsync(await GetAsync(a.Client, $"/api/rooms/{sharedRoom}/members"));
+        Assert.Contains(members.EnumerateArray(), m => m.GetProperty("userId").GetGuid() == b.Id.Value);
+    }
+
+    [Fact]
     public async Task INV67_invitations_apply_to_private_rooms_only()
     {
         using var owner = await _host.NewUserAsync();

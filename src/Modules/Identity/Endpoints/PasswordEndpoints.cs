@@ -87,13 +87,13 @@ internal sealed class ChangePasswordEndpoint(AccountService accounts) : Endpoint
 
     public override async Task HandleAsync(ChangePasswordRequest req, CancellationToken ct)
     {
-        if (User.GetUserId() is not { } userId || User.GetSessionId() is not { } sessionId)
+        if (User.GetUserId() is not { } userId)
         {
             await Send.ResultAsync(Problems.NotSignedIn());
             return;
         }
 
-        var result = await accounts.ChangePasswordAsync(userId, sessionId, req.CurrentPassword, req.NewPassword, ct);
+        var result = await accounts.ChangePasswordAsync(userId, req.CurrentPassword, req.NewPassword, ct);
         await Send.ResultAsync(result.ToHttpResult(_ => TypedResults.NoContent()));
     }
 }
