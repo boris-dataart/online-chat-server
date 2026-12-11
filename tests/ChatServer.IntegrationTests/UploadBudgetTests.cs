@@ -18,8 +18,8 @@ namespace ChatServer.IntegrationTests;
 /// </summary>
 public sealed class UploadBudgetTests(ChatServerFixture fx)
 {
-    private const int MaxFile = 8_000;
-    private const int Budget = 12_000;
+    private const int MaxFile = 80_000;
+    private const int Budget = 120_000;
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
@@ -31,14 +31,31 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
         var w = new World(fx, host);
         var (alice, dm) = await ChatAsync(w);
 
-        await AcceptedAsync(alice, dm, 7_000);
-        using var refused = await UploadAsync(alice, dm, 8_000); // 7 000 + 8 000 > 12 000, known only once the body is read
+        await AcceptedAsync(alice, dm, 70_000);
+        // Its declared length, less the multipart allowance, fits; the 52 000 bytes it really holds do not.
+        using var refused = await UploadAsync(alice, dm, 52_000);
 
-        await AssertRefusedAsync(refused, retryAfterSeconds: 3600); // when the 7 000 leave the window, 8 000 fit
+        await AssertRefusedAsync(refused, retryAfterSeconds: 3600); // when the 70 000 leave the window, it fits
         Assert.Equal(1L, await RowsAsync(alice));
         var refusedKey = Assert.Single(files.Saved.Except(await KeysAsync(alice)));
         Assert.Contains(refusedKey, files.Deleted);
         Assert.False(File.Exists(Path.Combine(fx.AttachmentRoot, refusedKey)));
+    }
+
+    [Fact]
+    public async Task INV102_an_upload_whose_declared_length_cannot_fit_is_refused_before_its_body_is_stored()
+    {
+        var (host, files, _) = Host();
+        using var __ = host;
+        var w = new World(fx, host);
+        var (alice, dm) = await ChatAsync(w);
+        await AcceptedAsync(alice, dm, 70_000);
+        var savedBefore = files.Saved.Count;
+
+        using var refused = await UploadAsync(alice, dm, 80_000); // 50 000 left, far less than it declares
+
+        await AssertRefusedAsync(refused, retryAfterSeconds: 3600); // the wait is for this upload, not for the smallest one
+        Assert.Equal(savedBefore, files.Saved.Count); // its body was never written
     }
 
     [Fact]
@@ -48,14 +65,14 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
         using var __ = host;
         var w = new World(fx, host);
         var (alice, dm) = await ChatAsync(w);
-        await AcceptedAsync(alice, dm, 7_000);
-        await AcceptedAsync(alice, dm, 4_000); // counts 4 096: 11 096 used
+        await AcceptedAsync(alice, dm, 70_000);
+        await AcceptedAsync(alice, dm, 47_000); // 117 000 used: less than 4 KiB left
         var savedBefore = files.Saved.Count;
 
         using var refused = await UploadAsync(alice, dm, 1);
 
         await AssertRefusedAsync(refused, retryAfterSeconds: 3600);
-        Assert.Equal(savedBefore, files.Saved.Count); // nothing was written for the refused request
+        Assert.Equal(savedBefore, files.Saved.Count);
     }
 
     [Fact]
@@ -65,18 +82,18 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
         using var __ = host;
         var w = new World(fx, host);
         var (alice, dm) = await ChatAsync(w);
-        await AcceptedAsync(alice, dm, 7_000);
+        await AcceptedAsync(alice, dm, 70_000);
         clock.Advance(TimeSpan.FromMinutes(10));
-        await AcceptedAsync(alice, dm, 5_000); // exactly the budget
+        await AcceptedAsync(alice, dm, 50_000); // exactly the budget
 
         clock.Advance(TimeSpan.FromMinutes(49));
-        using (var refused = await UploadAsync(alice, dm, 4_096))
+        using (var refused = await UploadAsync(alice, dm, 40_000))
         {
-            await AssertRefusedAsync(refused, retryAfterSeconds: 60); // the 7 000 leave in one minute
+            await AssertRefusedAsync(refused, retryAfterSeconds: 60); // the 70 000 leave in one minute
         }
 
         clock.Advance(TimeSpan.FromMinutes(1));
-        await AcceptedAsync(alice, dm, 7_000); // 5 000 + 7 000 fit again
+        await AcceptedAsync(alice, dm, 70_000); // 50 000 + 70 000 fit again
     }
 
     [Fact]
@@ -86,8 +103,8 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
         using var __ = host;
         var w = new World(fx, host);
         var (alice, dm) = await ChatAsync(w);
-        await AcceptedAsync(alice, dm, 7_000);
-        await AcceptedAsync(alice, dm, 4_000); // 11 096 used: not even the smallest upload fits
+        await AcceptedAsync(alice, dm, 70_000);
+        await AcceptedAsync(alice, dm, 47_000);
         using (var refused = await UploadAsync(alice, dm, 1))
         {
             Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
@@ -97,7 +114,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
         var carol = await w.UserAsync();
         await w.BefriendAsync(bob, carol);
         var other = (await w.DirectAsync(bob, carol)).Id;
-        await AcceptedAsync(bob, other, 8_000);
+        await AcceptedAsync(bob, other, 80_000);
     }
 
     [Fact]
@@ -108,9 +125,12 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
         var w = new World(fx, host);
         var (alice, dm) = await ChatAsync(w);
 
-        await AcceptedAsync(alice, dm, 1);
-        await AcceptedAsync(alice, dm, 1);
-        using var refused = await UploadAsync(alice, dm, 1); // 3 × 4 096 > 12 000
+        for (var i = 0; i < Budget / 4096; i++)
+        {
+            await AcceptedAsync(alice, dm, 1); // 29 × 4 096 = 118 784
+        }
+
+        using var refused = await UploadAsync(alice, dm, 1);
 
         Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
     }
@@ -123,10 +143,10 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
         var w = new World(fx, host);
         var (alice, dm) = await ChatAsync(w);
 
-        var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => UploadAsync(alice, dm, 5_000)));
+        var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => UploadAsync(alice, dm, 50_000)));
         try
         {
-            Assert.Equal(2, responses.Count(r => r.StatusCode == HttpStatusCode.Created)); // 2 × 5 000 fit, a third would not
+            Assert.Equal(2, responses.Count(r => r.StatusCode == HttpStatusCode.Created)); // 2 × 50 000 fit, a third would not
             Assert.Equal(4, responses.Count(r => r.StatusCode == HttpStatusCode.TooManyRequests));
             Assert.Equal(2L, await RowsAsync(alice));
         }

@@ -1,4 +1,5 @@
 using ChatServer.Shared.Primitives;
+using ChatServer.Modules.Attachments.Domain;
 using Microsoft.Extensions.Options;
 
 namespace ChatServer.Modules.Attachments;
@@ -54,10 +55,11 @@ internal sealed class AttachmentStorageOptionsValidator : IValidateOptions<Attac
             failures.Add($"{AttachmentStorageOptions.SectionName}:MaxImageBytes must be in 1..{Limits.MaxImageBytes}.");
         }
 
-        // A budget smaller than the largest file would refuse that file forever.
-        if (options.UploadBudgetBytes < Math.Max(options.MaxFileBytes, options.MaxImageBytes))
+        // A budget smaller than the largest file, or than the least an upload counts for, would refuse it forever.
+        if (options.UploadBudgetBytes < Math.Max(Math.Max(options.MaxFileBytes, options.MaxImageBytes), UploadBudget.MinChargeBytes))
         {
-            failures.Add($"{AttachmentStorageOptions.SectionName}:UploadBudgetBytes must be at least MaxFileBytes and MaxImageBytes.");
+            failures.Add(
+                $"{AttachmentStorageOptions.SectionName}:UploadBudgetBytes must be at least MaxFileBytes, MaxImageBytes and {UploadBudget.MinChargeBytes}.");
         }
 
         if (options.UploadBudgetWindowMinutes is < 1 or > AttachmentStorageOptions.MaxUploadBudgetWindowMinutes)

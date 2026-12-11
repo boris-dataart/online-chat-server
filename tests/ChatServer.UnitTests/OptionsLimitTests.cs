@@ -41,6 +41,8 @@ public sealed class OptionsLimitTests
         Assert.True(validator.Validate(null, With(Limits.MaxFileBytes, 24 * 60)).Succeeded);
         Assert.True(validator.Validate(null, With(Limits.MaxFileBytes - 1, 60)).Failed);
         Assert.True(validator.Validate(null, With(4_000, 60, maxFile: 4_000, maxImage: 4_001)).Failed);
+        Assert.True(validator.Validate(null, With(4_000, 60, maxFile: 4_000, maxImage: 4_000)).Failed); // below the 4 KiB charge
+        Assert.True(validator.Validate(null, With(4_096, 60, maxFile: 4_000, maxImage: 4_000)).Succeeded);
         Assert.True(validator.Validate(null, With(Limits.MaxFileBytes, 0)).Failed);
         Assert.True(validator.Validate(null, With(Limits.MaxFileBytes, (24 * 60) + 1)).Failed);
     }

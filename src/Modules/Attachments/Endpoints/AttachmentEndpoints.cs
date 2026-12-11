@@ -68,7 +68,8 @@ internal sealed class UploadAttachmentEndpoint(UploadService uploads) : Endpoint
 
             if (disposition.IsFileDisposition())
             {
-                var result = await uploads.StoreAsync(me, conversationId, comment, disposition.FileName.Value, section.Body, ct);
+                var result = await uploads.StoreAsync(
+                    me, conversationId, comment, disposition.FileName.Value, section.Body, HttpContext.Request.ContentLength, ct);
                 await Send.ResultAsync(result.ToHttpResult(dto => TypedResults.Created($"/api/attachments/{dto.Id}", dto)));
                 return;
             }

@@ -28,8 +28,10 @@ internal sealed partial class UploadService(
             ? Result.Ok()
             : Result.Fail<Unit>(new NotFoundError("conversation_not_found", "Conversation not found."));
 
+    /// <param name="requestLength">The request's <c>Content-Length</c>, if sent: the budget is checked against it before the
+    /// body is read (INV-102). The exact check uses the bytes actually stored.</param>
     public async Task<Result<AttachmentDto>> StoreAsync(
-        UserId me, ConversationId conversationId, string? comment, string? fileName, Stream body, CancellationToken ct)
+        UserId me, ConversationId conversationId, string? comment, string? fileName, Stream body, long? requestLength, CancellationToken ct)
     {
         if (comment is not null && comment.Contains('\0', StringComparison.Ordinal))
         {
@@ -42,9 +44,11 @@ internal sealed partial class UploadService(
                 "comment_too_long", $"Comment is limited to {Limits.MaxAttachmentCommentLength} characters."));
         }
 
-        // Refuse before reading the body when even the smallest upload would not fit (INV-102). The exact check, with the
-        // real size, runs under the user's lock just before the insert.
-        if (await CheckBudgetAsync(me, UploadBudget.MinChargeBytes, ct) is Fail early)
+        // Refuse before reading the body when the declared size cannot fit (INV-102), so a user near the budget cannot make
+        // the server write large bodies only to refuse them. The exact check, with the real size, runs under the user's
+        // lock just before the insert.
+        var largest = Math.Max(options.Value.MaxFileBytes, options.Value.MaxImageBytes);
+        if (await CheckBudgetAsync(me, UploadBudget.DeclaredCharge(requestLength, largest), clock.GetUtcNow(), ct) is Fail early)
         {
             return Result.Fail<AttachmentDto>(early.Error);
         }
@@ -79,6 +83,20 @@ internal sealed partial class UploadService(
                 return Result.Fail<AttachmentDto>(new NotFoundError("conversation_not_found", "Conversation not found."));
             }
 
+            // The budget check and the insert run under a per-user lock, so parallel uploads cannot all pass a check that
+            // counts none of the others (INV-102). The row's time is read under the lock, the same instant the check uses, so
+            // no window can hold more than the budget.
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+            await db.Database.ExecuteSqlAsync(
+                $"SELECT pg_advisory_xact_lock(hashtextextended({BudgetLockPrefix + me.Value.ToString()}, 0))", ct);
+            var now = clock.GetUtcNow();
+            if (await CheckBudgetAsync(me, UploadBudget.Charge(capped.BytesRead), now, ct) is Fail overBudget)
+            {
+                await tx.RollbackAsync(ct);
+                DeleteQuietly(key);
+                return Result.Fail<AttachmentDto>(overBudget.Error);
+            }
+
             attachment = new Domain.Attachment
             {
                 Id = Guid.CreateVersion7(),
@@ -90,25 +108,11 @@ internal sealed partial class UploadService(
                 Kind = detected.Kind,
                 StorageKey = key,
                 Comment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim(),
-                CreatedAt = clock.GetUtcNow(),
+                CreatedAt = now,
             };
-            // The budget check and the insert run under a per-user lock, so parallel uploads cannot all pass a check that
-            // counts none of the others (INV-102).
-            await using (var tx = await db.Database.BeginTransactionAsync(ct))
-            {
-                await db.Database.ExecuteSqlAsync(
-                    $"SELECT pg_advisory_xact_lock(hashtextextended({BudgetLockPrefix + me.Value.ToString()}, 0))", ct);
-                if (await CheckBudgetAsync(me, UploadBudget.Charge(capped.BytesRead), ct) is Fail overBudget)
-                {
-                    await tx.RollbackAsync(ct);
-                    DeleteQuietly(key);
-                    return Result.Fail<AttachmentDto>(overBudget.Error);
-                }
-
-                db.Attachments.Add(attachment);
-                await db.SaveChangesAsync(ct);
-                await tx.CommitAsync(ct);
-            }
+            db.Attachments.Add(attachment);
+            await db.SaveChangesAsync(ct);
+            await tx.CommitAsync(ct);
         }
         catch
         {
@@ -155,11 +159,10 @@ internal sealed partial class UploadService(
     /// Refuses an upload that would take the user's uploads in the rolling window past the budget (INV-102). Retry-After is
     /// when enough of the oldest uploads have left the window for this one to fit.
     /// </summary>
-    private async Task<Result<Unit>> CheckBudgetAsync(UserId me, long charge, CancellationToken ct)
+    private async Task<Result<Unit>> CheckBudgetAsync(UserId me, long charge, DateTimeOffset now, CancellationToken ct)
     {
         var budget = options.Value.UploadBudgetBytes;
         var window = TimeSpan.FromMinutes(options.Value.UploadBudgetWindowMinutes);
-        var now = clock.GetUtcNow();
         var since = now - window;
         const long min = UploadBudget.MinChargeBytes;
 
@@ -185,7 +188,7 @@ internal sealed partial class UploadService(
             """).ToListAsync(ct);
         var seconds = freesAt.Count == 1
             ? UploadBudget.RetryAfterSeconds(freesAt[0] + window, now)
-            : (int)window.TotalSeconds; // only if the rows changed between the two reads
+            : (int)window.TotalSeconds; // only if the rows changed between the two reads (the validator keeps any charge within the budget)
 
         return Result.Fail<Unit>(new RateLimitedError(
             "upload_budget_exceeded",

@@ -137,6 +137,14 @@ public sealed class UploadBudgetRuleTests
         => Assert.Equal(charge, UploadBudget.Charge(size));
 
     [Theory]
+    [InlineData(null, 4096L)] // no Content-Length: the smallest charge
+    [InlineData(100L, 4096L)]
+    [InlineData(8192L + 50_000, 50_000L)] // less the multipart allowance
+    [InlineData(50_000_000L, 20L * 1024 * 1024)] // never more than the largest allowed upload
+    public void INV102_the_charge_before_the_body_is_read_is_a_lower_bound_from_the_declared_length(long? length, long charge)
+        => Assert.Equal(charge, UploadBudget.DeclaredCharge(length, 20 * 1024 * 1024));
+
+    [Theory]
     [InlineData(3600_000, 3600)]
     [InlineData(1, 1)] // a millisecond rounds up: never "retry in 0 s"
     [InlineData(0, 1)]
