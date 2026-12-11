@@ -8,6 +8,7 @@ using ChatServer.Shared.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace ChatServer.Modules.Identity;
 
@@ -27,6 +28,14 @@ public static class IdentityModule
         services.AddScoped<SessionRevocations>();
         services.AddScoped<SessionService>();
         services.AddScoped<PasswordResetService>();
+
+        // Open hub connections are checked for session expiry on a timer (ADR-0012).
+        services.AddOptions<SessionExpiryOptions>()
+            .Bind(configuration.GetSection(SessionExpiryOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionExpiryOptions>, SessionExpiryOptionsValidator>();
+        services.AddScoped<ISessionExpirySource, SessionExpirySource>();
+        services.AddHostedService<SessionExpiryWatcher>();
 
         services
             .AddAuthentication(SessionAuthentication.Scheme)
