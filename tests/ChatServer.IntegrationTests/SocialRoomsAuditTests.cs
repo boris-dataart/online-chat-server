@@ -34,6 +34,21 @@ public sealed class SocialRoomsAuditTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV25_FindExistingIdsAsync_returns_exactly_the_ids_that_exist()
+    {
+        using var a = await _host.NewUserAsync();
+        using var b = await _host.NewUserAsync();
+        var gone = UserId.New();
+
+        async Task<IReadOnlySet<UserId>> Find(IReadOnlyCollection<UserId> ids)
+            => await WithScopeAsync(sp => sp.GetRequiredService<IUserDirectory>().FindExistingIdsAsync(ids, TestContext.Current.CancellationToken));
+
+        Assert.Empty(await Find([]));
+        Assert.Empty(await Find([gone]));
+        Assert.Equal(new HashSet<UserId> { a.Id, b.Id }, await Find([a.Id, gone, b.Id, a.Id]));
+    }
+
+    [Fact]
     public async Task INV25_user_deleted_handlers_remove_every_trace_and_are_idempotent()
     {
         var user = Guid.CreateVersion7();
