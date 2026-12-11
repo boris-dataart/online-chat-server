@@ -27,4 +27,5 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0020](0020-accepted-trade-offs.md) | Accepted trade-offs of the first release (the Known gaps that are deliberate, with reopen conditions) | Accepted |
 | [0021](0021-read-marker-push.md) | Push read-marker moves to the reader's own user group (supersedes the read-marker part of 0018) | Accepted |
 | [0022](0022-membership-and-contacts-push.md) | Push room-access, invitation and friend-request changes as "re-read" hints (supersedes the no-push part of 0017) | Accepted |
+| [0023](0023-outbox-retention.md) | Retention of processed outbox rows and inbox markers; the inbox outlives the outbox by more than the retry horizon; dead rows are reported, never deleted (supersedes the "processed rows are kept" consequence of 0015) | Accepted |
 | [0027](0027-close-hub-connections-on-session-expiry.md) | Close open hub connections when their session expires: periodic check of open connections' sessions, `IOpenConnectionSessions` (supersedes the last consequence of 0012) | Accepted |

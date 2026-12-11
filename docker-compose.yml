@@ -39,6 +39,8 @@ services:
       Attachments__MaxImageBytes: ${ATTACHMENTS_MAX_IMAGE_BYTES:-3145728}
       Presence__AfkThresholdSeconds: ${PRESENCE_AFK_THRESHOLD_SECONDS:-60}
       Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
+      Outbox__RetentionHours: ${OUTBOX_RETENTION_HOURS:-168}
+      Outbox__InboxRetentionHours: ${OUTBOX_INBOX_RETENTION_HOURS:-336}
       Sessions__ExpiryCheckIntervalMs: ${SESSIONS_EXPIRY_CHECK_INTERVAL_MS:-30000}
       # A session that authenticates no request this long after sign-in (cookie refused by the browser) is deleted (spec 2.2.4).
       Sessions__UnusedSessionTtlMinutes: ${SESSIONS_UNUSED_TTL_MINUTES:-10}

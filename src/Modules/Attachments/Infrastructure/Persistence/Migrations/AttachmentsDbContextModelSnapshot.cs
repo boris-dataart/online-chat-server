@@ -16,7 +16,7 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211080014_AddIntegrationEventStore";
+    public override string LastMigrationId => "20261211170959_AddRetentionIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -118,6 +118,9 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("EventId", "Handler")
                     .HasName("pk_inbox_messages");
+
+                b.HasIndex("ProcessedAt")
+                    .HasDatabaseName("ix_inbox_messages_processed_at");
 
                 b.ToTable("inbox_messages", "attachments");
             });

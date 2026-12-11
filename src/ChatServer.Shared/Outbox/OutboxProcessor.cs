@@ -39,13 +39,7 @@ public sealed partial class OutboxProcessor<TContext>(
     public Task<int> ProcessAsync(IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken) => RunAsync([.. ids], cancellationToken);
 
     /// <summary>Delay before the next round after <paramref name="attempt"/> failures; <paramref name="jitter"/> is in [-1, 1].</summary>
-    public static TimeSpan Backoff(OutboxOptions o, int attempt, double jitter)
-    {
-        var exponent = Math.Min(Math.Max(attempt - 1, 0), 30);
-        var ms = Math.Min((double)o.BackoffMaxMs, o.BackoffBaseMs * Math.Pow(2, exponent));
-        ms *= 1 + (o.JitterFraction * Math.Clamp(jitter, -1, 1));
-        return TimeSpan.FromMilliseconds(Math.Max(ms, 1));
-    }
+    public static TimeSpan Backoff(OutboxOptions o, int attempt, double jitter) => OutboxBackoff.Delay(o, attempt, jitter);
 
     private static string SchemaOf(IServiceScopeFactory scopes)
     {
