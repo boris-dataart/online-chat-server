@@ -39,7 +39,8 @@ describe('Sidebar', () => {
 
     await user.click(await within(sidebar).findByRole('link', { name: /general/ }));
 
-    // Spec §4.1.1: entering a room folds the room lists; only the open room stays, and contacts stay reachable.
+    // Spec §4.1.1: entering a room folds the room lists; only the open room (and any room with unread messages, see
+    // INV83_a_folded_group_*) stays, and contacts stay reachable.
     expect(publicGroup).toHaveAttribute('aria-expanded', 'false');
     expect(within(sidebar).getByRole('button', { name: 'Private Rooms' })).toHaveAttribute('aria-expanded', 'false');
     expect(within(sidebar).getByRole('link', { name: /general/ })).toHaveAttribute('aria-current', 'page');
@@ -85,6 +86,27 @@ describe('Sidebar', () => {
     const bob = within(sidebar).getByRole('link', { name: /bob/ });
     expect(within(bob).getByRole('img', { name: '4 unread messages' })).toBeInTheDocument();
     expect(within(sidebar).queryByRole('link', { name: /carol/ })).not.toBeInTheDocument();
+  });
+
+  it('INV83_a_folded_contact_group_keeps_the_open_personal_chat_and_former_contacts_with_unread_messages', async () => {
+    const user = userEvent.setup();
+    const api = setup();
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-dave', 'dave'), formerContact('u-erin', 'erin')]);
+    api.messaging.unread.mockResolvedValue({
+      conversations: [{ conversationId: 'c-direct-u-dave', count: 2, kind: 'direct', roomId: null, otherUserId: 'u-dave' }],
+    });
+    renderApp(api, '/direct/u-carol');
+    const sidebar = await sidebarOf();
+    await within(sidebar).findByRole('link', { name: /dave/ });
+
+    await user.click(within(sidebar).getByRole('button', { name: 'Friends' }));
+    expect(within(sidebar).getByRole('link', { name: /carol/ })).toHaveAttribute('href', '/direct/u-carol');
+    expect(within(sidebar).queryByRole('link', { name: /bob/ })).not.toBeInTheDocument();
+
+    await user.click(within(sidebar).getByRole('button', { name: 'Former contacts' }));
+    const dave = within(sidebar).getByRole('link', { name: /dave/ });
+    expect(within(dave).getByRole('img', { name: '2 unread messages' })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('link', { name: /erin/ })).not.toBeInTheDocument();
   });
 
   it('manual_toggle_applies_only_while_a_room_is_open', async () => {
