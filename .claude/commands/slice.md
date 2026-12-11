@@ -1,5 +1,7 @@
 Implement the requested feature slice for module/feature: $ARGUMENTS
 
+This covers design, tests and implementation only. To also branch, audit, update docs and open the PR, use `/ship-slice`.
+
 Follow this strict workflow:
 1. Read `CLAUDE.md`, `docs/spec.md` (relevant section), and `docs/invariants.md`. List every `INV-xx` invariant that applies to this slice.
 2. Design the slice first:

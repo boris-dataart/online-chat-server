@@ -12,6 +12,19 @@ It is built as a **.NET 11 / C# 15 modular monolith** on PostgreSQL, for **300 c
 - Decisions and their reasons: [`docs/adr/`](docs/adr/README.md).
 - Diagrams (C4): [`docs/architecture/`](docs/architecture/README.md).
 
+## Authoritative hierarchy
+
+When two sources disagree, the higher one wins. Fix the lower one, never the higher.
+
+1. **[`docs/spec.md`](docs/spec.md) is the root source of truth.** Code, tests and every derived doc must not contradict it.
+   Never add an undocumented assumption. If a requirement is ambiguous, **stop and ask the user** before writing code.
+2. **[`docs/invariants.md`](docs/invariants.md)** holds the `INV-xx` rules derived from the spec, the tests that enforce them, and the known gaps.
+   Example rule: INV-90, `docker compose up` works with no `.env` (CI also checks that the six schemas exist).
+   Keep it in sync on every behavioural change.
+3. **[`docs/architecture/`](docs/architecture/README.md) and [`docs/adr/`](docs/adr/README.md)** hold module boundaries, schema isolation and the binding decisions (for example ADR-0015, the outbox).
+   Update the diagrams and ownership table, or add an ADR, whenever a structural decision changes.
+4. **Code and tests** implement the three layers above.
+
 ## Commands
 
 ```bash
@@ -66,6 +79,28 @@ These are enforced by `tests/ChatServer.ArchTests` and `IntegrationTests/SchemaI
 3. **Only `<Module>Module`, options and constants in the module root namespace are public.** Everything else is `internal`.
 4. **`Domain/` stays framework-free**: no EF Core, Npgsql, ASP.NET Core or FastEndpoints.
 5. **Modules never touch SignalR.** Push through `IRealtimeNotifier` (ADR-0004).
+
+## Branch, CI and PR workflow
+
+Every feature slice follows this. `/ship-slice <module/feature>` ([`.claude/commands/ship-slice.md`](.claude/commands/ship-slice.md)) runs it end to end and supersedes `/slice`, which covers only design, tests and implementation.
+Commit, push and open the PR only once the user has asked you to ship the slice (invoking `/ship-slice` is that ask).
+
+1. **Branch.** Never edit or commit on `main`. Update `main` (`git fetch origin && git switch main && git pull --ff-only`), then create `feature/<name>` from it. A `feature/<name>` branch that already exists with no commits beyond `main` may be reused.
+2. **Spec first.** Read the relevant spec section and list the `INV-xx` rules the slice touches. Ambiguity means stop and ask.
+3. **Verify locally**, in the order CI uses (warnings are errors; the Release configuration matches CI, and CI adds only `--no-restore`/`--no-build`):
+   ```bash
+   dotnet build ChatServer.slnx --configuration Release
+   dotnet test --project tests/ChatServer.UnitTests --configuration Release
+   dotnet test --project tests/ChatServer.ArchTests --configuration Release
+   dotnet test --project tests/ChatServer.IntegrationTests --configuration Release
+   dotnet run --project tests/ChatServer.LoadTests --configuration Release -- --dry-run
+   ```
+   When the change touches compose, Dockerfile, configuration defaults or schemas, also check INV-90 the way the `compose-smoke` job does: confirm `.env` is absent (move it aside if present), run `docker compose up --build --detach --wait --wait-timeout 180`, probe `/health/ready` and `/api/rooms/_ping` on :8080, confirm the six schemas exist, then `docker compose down --volumes`.
+4. **Audit.** Run the `invariant-auditor` subagent on `git diff main...HEAD`. Fix every concrete defect, then re-run step 3.
+5. **Docs.** Update `docs/invariants.md`, `docs/architecture/` and `docs/adr/` as the change requires (see "When changing behaviour"): a new decision gets a new ADR, and an accepted ADR is superseded, never edited. Update "Current phase" below if it changed.
+6. **Commit** cleanly on `feature/<name>`, with the attribution line the session requires.
+7. **Push** the branch to origin and **open a PR targeting `main`** with `gh pr create`. If `gh` is missing or not authenticated, give the user the exact `git push -u origin feature/<name>` and PR steps instead.
+8. **Never delete a branch on origin**, and never merge a PR unless the user asks.
 
 ## Coding conventions
 
