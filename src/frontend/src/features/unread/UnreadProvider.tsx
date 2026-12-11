@@ -3,7 +3,7 @@ import { useApi } from '../../api/client';
 import type { UnreadItem } from '../../api/messaging';
 import { useAutoRefresh } from '../../data/useAutoRefresh';
 import { Limits } from '../../limits';
-import { useHubEvent } from '../../realtime/RealtimeProvider';
+import { useHubEvent, useOnHubConnected } from '../../realtime/RealtimeProvider';
 
 export interface UnreadStore {
   /** Unread messages in a room. At most Limits.MaxUnreadCount: that value means "that many or more". */
@@ -25,7 +25,8 @@ const ChannelName = 'chat-unread';
  * Unread counts for the sidebar (spec §2.7.1, §8.4).
  *
  * Source of truth: `GET /api/messaging/unread` (30 s, focus, reconnect: ADR-0017). Between refreshes the store patches
- * itself: a personal-chat push (`MessageNotification`) adds one, and reading a chat clears it. The server pushes nothing for
+ * itself: a personal-chat push (`MessageNotification`) adds one, and reading a chat clears it, here (`clear`), in the
+ * user's other tabs of this browser (`BroadcastChannel`) and in every other browser or device (`ReadMarkerMoved`). The server pushes nothing for
  * room messages to members who are not looking at the room, so a room badge appears at the next refresh (ADR-0018).
  *
  * A refresh that was already in flight when something happened to a chat must not undo it: each clear and each push is
@@ -40,10 +41,15 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
   /** The latest local change per conversation, with the number of the newest request started at that moment. */
   const touched = useRef(new Map<string, { seq: number; kind: 'clear' | 'push' }>());
   const open = useRef<string | null>(null);
+  /** The newest message id a `MessageNotification` counted per conversation, to tell a marker that covers it from one that does not. */
+  const pushedUpTo = useRef(new Map<string, number>());
+  /** The highest marker a `ReadMarkerMoved` reported per conversation: a `MessageNotification` at or below it is already read. Markers only move forward. */
+  const markerUpTo = useRef(new Map<string, number>());
   const channel = useRef<BroadcastChannel | null>(null);
 
   const clearLocal = useCallback((conversationId: string) => {
     touched.current.set(conversationId, { seq: requestSeq.current, kind: 'clear' });
+    pushedUpTo.current.delete(conversationId);
     setItems((current) => {
       if (!current.has(conversationId)) return current;
       const next = new Map(current);
@@ -71,6 +77,13 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       const view = await messaging.unread();
       if (seq < appliedSeq.current) return; // a newer request already answered
       appliedSeq.current = seq;
+      // The count now comes from the server, so what a push recorded no longer says which messages it covers (a message
+      // missed while the hub was down is in the count): a later marker must ask the server again. A push that arrived after
+      // this request started is not in the answer, and keeps its record.
+      for (const id of [...pushedUpTo.current.keys()]) {
+        const change = touched.current.get(id);
+        if (!(change?.kind === 'push' && change.seq >= seq)) pushedUpTo.current.delete(id);
+      }
       setItems((current) => {
         const next = new Map<string, UnreadItem>();
         for (const item of view.conversations) {
@@ -99,9 +112,17 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
 
   useAutoRefresh(refresh);
 
+  // Pushes sent while the hub was down are lost, so what earlier pushes recorded no longer says which messages the badge covers.
+  useOnHubConnected(() => {
+    pushedUpTo.current.clear();
+  });
+
   useHubEvent('MessageNotification', (push) => {
+    // The notification can overtake the marker's push or lose the race to it: a message the marker already covers is read.
+    if (push.messageId <= (markerUpTo.current.get(push.conversationId) ?? 0)) return;
     if (open.current === push.conversationId && document.visibilityState === 'visible') return;
     touched.current.set(push.conversationId, { seq: requestSeq.current, kind: 'push' });
+    pushedUpTo.current.set(push.conversationId, Math.max(push.messageId, pushedUpTo.current.get(push.conversationId) ?? 0));
     setItems((current) => {
       const existing = current.get(push.conversationId);
       if (!existing) {
@@ -121,6 +142,28 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
       next.set(push.conversationId, { ...existing, count: existing.count + 1 });
       return next;
     });
+  });
+
+  // The reader's marker moved in some tab, browser or device (the server sends this to that user only, and only when it
+  // moved forward). The marker is the id of the newest message that other tab had on screen, so it says nothing about
+  // messages it did not show. Only a personal chat's pushes tell which messages were counted here (`pushedUpTo`); when the
+  // marker covers all of them, clear like a local read, which also keeps an older in-flight refresh from bringing the badge
+  // back. In every other case (a room, or a count that came from a refresh) the badge is not simply zero: ask the server.
+  // The answer of that request wins over older ones and over any earlier echo of this tab's own marker.
+  useHubEvent('ReadMarkerMoved', (moved) => {
+    markerUpTo.current.set(moved.conversationId, Math.max(moved.lastReadMessageId, markerUpTo.current.get(moved.conversationId) ?? 0));
+    // The chat that is open and in front is being read here: its badge is zero by definition, and its own mark-read echoes
+    // (about one per 500 ms in a busy chat) must not each cost an unread query.
+    if (open.current === moved.conversationId && document.visibilityState === 'visible') {
+      clearLocal(moved.conversationId);
+      return;
+    }
+    const newest = pushedUpTo.current.get(moved.conversationId);
+    if (newest !== undefined && newest <= moved.lastReadMessageId) {
+      clearLocal(moved.conversationId);
+      return;
+    }
+    void refresh();
   });
 
   // These three keep their identity for the life of the provider, so a hook that depends on them is not restarted by every badge change.

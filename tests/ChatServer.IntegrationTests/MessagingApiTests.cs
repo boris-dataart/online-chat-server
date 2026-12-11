@@ -545,6 +545,145 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    // --- INV-83 read-marker push (issue #19) ----------------------------------------------------
+
+    [Fact]
+    public async Task INV83_marking_read_pushes_ReadMarkerMoved_to_every_connection_of_the_reader()
+    {
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        await _w.SendAsync(alice, dm.Id, "1");
+        var second = await _w.SendAsync(alice, dm.Id, "2");
+        await using var thisTab = _w.Connect(bob);
+        await using var otherDevice = _w.Connect(bob);
+        var onThisTab = Subscribe.To(thisTab, "ReadMarkerMoved");
+        var onOtherDevice = Subscribe.To(otherDevice, "ReadMarkerMoved");
+        await thisTab.StartAsync(TestContext.Current.CancellationToken);
+        await otherDevice.StartAsync(TestContext.Current.CancellationToken);
+
+        (await bob.Http.PutAsJsonAsync(ReadUri(dm.Id), new { lastReadMessageId = second.Id }, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+
+        foreach (var pending in new[] { onThisTab, onOtherDevice })
+        {
+            var payload = await World.NextAsync(pending, Limits.MessageDeliveryBudget);
+            Assert.Equal(dm.Id, payload.GetProperty("conversationId").GetGuid());
+            Assert.Equal(second.Id, payload.GetProperty("lastReadMessageId").GetInt64());
+        }
+    }
+
+    [Fact]
+    public async Task INV83_ReadMarkerMoved_reaches_nobody_but_the_reader()
+    {
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        var message = await _w.SendAsync(alice, dm.Id, "1");
+        await using var peer = _w.Connect(alice);
+        var peerPush = Subscribe.To(peer, "ReadMarkerMoved");
+        await peer.StartAsync(TestContext.Current.CancellationToken);
+
+        (await bob.Http.PutAsJsonAsync(ReadUri(dm.Id), new { lastReadMessageId = message.Id }, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+
+        Assert.True(await World.ReceivesNothingAsync(peerPush, TimeSpan.FromMilliseconds(750)));
+    }
+
+    [Fact]
+    public async Task INV83_a_marker_that_does_not_move_forward_pushes_nothing()
+    {
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        var first = await _w.SendAsync(alice, dm.Id, "1");
+        var second = await _w.SendAsync(alice, dm.Id, "2");
+        await using var connection = _w.Connect(bob);
+        var pushes = new System.Collections.Concurrent.ConcurrentQueue<long>();
+        connection.On<JsonElement>("ReadMarkerMoved", p => pushes.Enqueue(p.GetProperty("lastReadMessageId").GetInt64()));
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+
+        foreach (var reported in new[] { first.Id, second.Id, first.Id, second.Id })
+        {
+            (await bob.Http.PutAsJsonAsync(ReadUri(dm.Id), new { lastReadMessageId = reported }, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+        }
+
+        await Task.Delay(TimeSpan.FromMilliseconds(750), TestContext.Current.CancellationToken);
+
+        // Only the two forward moves push; the stale report of `first` and the repeat of `second` do not.
+        Assert.Equal([first.Id, second.Id], pushes.ToArray());
+    }
+
+    [Fact]
+    public async Task INV83_a_rejected_read_marker_pushes_nothing()
+    {
+        var (_, bob, dm) = await FriendsWithDmAsync();
+        await using var connection = _w.Connect(bob);
+        var pushed = Subscribe.To(connection, "ReadMarkerMoved");
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+
+        using var response = await bob.Http.PutAsJsonAsync(ReadUri(dm.Id), new { lastReadMessageId = 999_999_999L }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.True(await World.ReceivesNothingAsync(pushed, TimeSpan.FromMilliseconds(750)));
+    }
+
+    [Fact]
+    public async Task INV83_marking_a_room_read_pushes_ReadMarkerMoved_to_the_members_other_connection_only()
+    {
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+        var posted = await _w.SendAsync(owner, room.Id, "hello room");
+        await using var otherDevice = _w.Connect(member);
+        await using var ownersTab = _w.Connect(owner);
+        var onOtherDevice = Subscribe.To(otherDevice, "ReadMarkerMoved");
+        var onOwner = Subscribe.To(ownersTab, "ReadMarkerMoved");
+        await otherDevice.StartAsync(TestContext.Current.CancellationToken);
+        await ownersTab.StartAsync(TestContext.Current.CancellationToken);
+
+        (await member.Http.PutAsJsonAsync(ReadUri(room.Id), new { lastReadMessageId = posted.Id }, TestContext.Current.CancellationToken)).EnsureSuccessStatusCode();
+
+        var payload = await World.NextAsync(onOtherDevice, Limits.MessageDeliveryBudget);
+        Assert.Equal(room.Id, payload.GetProperty("conversationId").GetGuid());
+        Assert.Equal(posted.Id, payload.GetProperty("lastReadMessageId").GetInt64());
+        Assert.True(await World.ReceivesNothingAsync(onOwner, TimeSpan.FromMilliseconds(750)));
+    }
+
+    [Fact]
+    public async Task INV83_INV52_a_caller_without_access_gets_no_marker_and_causes_no_push()
+    {
+        var owner = await _w.UserAsync();
+        var stranger = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+        var posted = await _w.SendAsync(owner, room.Id, "members only");
+        await using var connection = _w.Connect(stranger);
+        var pushed = Subscribe.To(connection, "ReadMarkerMoved");
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+
+        using var response = await stranger.Http.PutAsJsonAsync(ReadUri(room.Id), new { lastReadMessageId = posted.Id }, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+        Assert.Equal(0, await fx.ScalarAsync<long>("SELECT count(*) FROM messaging.read_markers WHERE conversation_id = $1 AND user_id = $2", room.Id, stranger.Id));
+        Assert.True(await World.ReceivesNothingAsync(pushed, TimeSpan.FromMilliseconds(750)));
+    }
+
+    [Fact]
+    public async Task INV83_concurrent_reports_of_the_same_marker_push_once()
+    {
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        var message = await _w.SendAsync(alice, dm.Id, "1");
+        await using var connection = _w.Connect(bob);
+        var pushes = new System.Collections.Concurrent.ConcurrentQueue<long>();
+        connection.On<JsonElement>("ReadMarkerMoved", p => pushes.Enqueue(p.GetProperty("lastReadMessageId").GetInt64()));
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+
+        var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(_ => bob.Http.PutAsJsonAsync(ReadUri(dm.Id), new { lastReadMessageId = message.Id }, TestContext.Current.CancellationToken)));
+        foreach (var response in responses)
+        {
+            response.EnsureSuccessStatusCode();
+            response.Dispose();
+        }
+
+        await Task.Delay(TimeSpan.FromMilliseconds(750), TestContext.Current.CancellationToken);
+        Assert.Equal([message.Id], pushes.ToArray());
+    }
+
     // --- INV-03 / INV-68 realtime ---------------------------------------------------------------
 
     [Fact]
@@ -680,6 +819,8 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
         await _w.BefriendAsync(alice, bob);
         return (alice, bob, await _w.DirectAsync(alice, bob));
     }
+
+    private static Uri ReadUri(Guid conversationId) => new($"/api/messaging/conversations/{conversationId}/read", UriKind.Relative);
 
     private static async Task<UnreadView> UnreadAsync(TestUser user)
         => (await user.Http.GetFromJsonAsync<UnreadView>(new Uri("/api/messaging/unread", UriKind.Relative), TestContext.Current.CancellationToken))!;

@@ -33,4 +33,7 @@ internal sealed record MessageDeletedPush(Guid ConversationId, long MessageId);
 
 internal sealed record MessageNotificationPush(Guid ConversationId, long MessageId, Guid AuthorId);
 
+/// <summary>Pushed to the reader's own user group only when a read marker moved forward.</summary>
+internal sealed record ReadMarkerMovedPush(Guid ConversationId, long LastReadMessageId);
+
 internal sealed record ConversationChangedPush(Guid ConversationId);

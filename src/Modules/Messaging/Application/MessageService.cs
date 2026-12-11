@@ -329,15 +329,37 @@ internal sealed partial class MessageService(
 
         var conversation = conversationId.Value;
         var user = me.Value;
-        await db.Database.ExecuteSqlAsync(
+
+        // The marker only moves forward. The WHERE makes a stale or repeated report touch no row, so the affected-row count
+        // tells whether the marker moved (insert or advance) and only then is the user's other tabs and devices told.
+        var moved = await db.Database.ExecuteSqlAsync(
             $"""
             INSERT INTO messaging.read_markers (conversation_id, user_id, last_read_message_id)
             VALUES ({conversation}, {user}, {lastReadMessageId})
             ON CONFLICT (conversation_id, user_id)
-            DO UPDATE SET last_read_message_id = GREATEST(messaging.read_markers.last_read_message_id, EXCLUDED.last_read_message_id)
+            DO UPDATE SET last_read_message_id = EXCLUDED.last_read_message_id
+            WHERE messaging.read_markers.last_read_message_id < EXCLUDED.last_read_message_id
             """,
             ct);
+        if (moved > 0)
+        {
+            await NotifyReadMarkerMovedAsync(me, conversationId, lastReadMessageId);
+        }
+
         return Result.Ok();
+    }
+
+    /// <summary>
+    /// Tells every open tab of the reader (group <c>user:{id}</c>, nobody else) that the marker moved, so a badge in another
+    /// browser or on another device clears without waiting for the next unread refresh (spec §2.7.1, INV-83). Best effort,
+    /// after the commit and on the post-commit token: a lost push is repaired by that refresh (ADR-0017, ADR-0018).
+    /// </summary>
+    private async Task NotifyReadMarkerMovedAsync(UserId reader, ConversationId conversationId, long lastReadMessageId)
+    {
+        using var postCommit = PostCommitScope();
+        await BestEffortAsync(
+            () => notifier.ToUserAsync(reader, "ReadMarkerMoved", new ReadMarkerMovedPush(conversationId.Value, lastReadMessageId), postCommit.Token),
+            "push ReadMarkerMoved");
     }
 
     /// <summary>

@@ -2,7 +2,8 @@
  * ChatHub contract (src/ChatServer.Host/Hubs/ChatHub.cs and the IRealtimeNotifier call sites).
  * Features subscribe through `HubManager.subscribe` / `useHubEvent`. The server pushes nothing for
  * membership, role, ban, invitation or friend-request changes (only the events below), so those
- * lists are refreshed by the data stores instead (ADR-0017).
+ * lists are refreshed by the data stores instead (ADR-0017). `ReadMarkerMoved` goes to the reader's own
+ * user group only (issue #19).
  */
 export const HubMethods = {
   reportActivity: 'ReportActivity',
@@ -15,6 +16,7 @@ export const HubEvents = {
   messageEdited: 'MessageEdited',
   messageDeleted: 'MessageDeleted',
   messageNotification: 'MessageNotification',
+  readMarkerMoved: 'ReadMarkerMoved',
   conversationStateChanged: 'ConversationStateChanged',
   conversationDeleted: 'ConversationDeleted',
   presenceChanged: 'PresenceChanged',
@@ -49,6 +51,8 @@ export interface HubEventPayloads {
   MessageEdited: MessageDto;
   MessageDeleted: { conversationId: string; messageId: number };
   MessageNotification: { conversationId: string; messageId: number; authorId: string };
+  /** The user's read marker moved forward in another tab, browser or device (or this one). Sent to that user only. */
+  ReadMarkerMoved: { conversationId: string; lastReadMessageId: number };
   ConversationStateChanged: { conversationId: string };
   ConversationDeleted: { conversationId: string };
   PresenceChanged: { userId: string; status: PresenceStatus };

@@ -25,3 +25,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0018](0018-web-client-message-stream.md) | Web client message stream: one reducer per conversation, id-keyed windowing, anchored scrolling, unread by refresh plus pushes | Accepted |
 | [0019](0019-web-client-narrow-viewports-and-connection-status.md) | Web client on narrow screens: room drawer, rail default, connection banner, honest load states, dependency-free emoji picker | Accepted |
 | [0020](0020-accepted-trade-offs.md) | Accepted trade-offs of the first release (the Known gaps that are deliberate, with reopen conditions) | Accepted |
+| [0021](0021-read-marker-push.md) | Push read-marker moves to the reader's own user group (supersedes the read-marker part of 0018) | Accepted |
