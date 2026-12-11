@@ -158,14 +158,21 @@ export function createHubManager({
     );
   }
 
-  function rejoinConversations(current: HubConnectionLike) {
-    for (const id of [...joined]) invokeJoin(current, id);
+  function rejoinConversations(current: HubConnectionLike): Promise<void> {
+    // `invokeJoin` never rejects: a refused join is handled inside it.
+    return Promise.all([...joined].map((id) => invokeJoin(current, id))).then(() => undefined);
   }
 
-  /** Runs after the first connect and after every automatic reconnect. */
-  function afterConnected(current: HubConnectionLike) {
+  /**
+   * Runs after the first connect and after every automatic reconnect. The listeners refetch what pushes may have
+   * missed, so they run only once the server has the tab back in its conversations' groups: a catch-up read made
+   * before that could miss a message committed after the read and before the join, which no push would bring
+   * either (INV-68, spec §3.2). A connection that was stopped or replaced meanwhile tells nobody.
+   */
+  async function afterConnected(current: HubConnectionLike) {
     flushActivity(current);
-    rejoinConversations(current);
+    await rejoinConversations(current);
+    if (connection !== current) return;
     for (const listener of [...connectedListeners]) listener();
   }
 
@@ -206,13 +213,15 @@ export function createHubManager({
   async function connect(current: HubConnectionLike) {
     try {
       await current.start();
-      if (active && connection === current) setStatus('connected');
-      afterConnected(current);
     } catch {
       if (!active || connection !== current) return;
       setStatus('reconnecting');
       if (await checkSessionOrStop()) scheduleRetry(current);
+      return;
     }
+
+    if (active && connection === current) setStatus('connected');
+    await afterConnected(current);
   }
 
   async function start() {
@@ -231,7 +240,7 @@ export function createHubManager({
     });
     current.onreconnected(() => {
       if (active && connection === current) setStatus('connected');
-      afterConnected(current);
+      void afterConnected(current);
     });
     current.onclose(() => {
       if (!active || connection !== current) return;

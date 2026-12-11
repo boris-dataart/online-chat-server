@@ -375,7 +375,78 @@ describe('hub manager subscriptions', () => {
     await manager.start();
     expect(listener).toHaveBeenCalledTimes(1);
     connection.reconnects();
+    await flush();
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it('INV03_INV68_tells_listeners_only_once_the_joins_settle_so_their_catch_up_misses_no_push', async () => {
+    // A listener's catch-up read must not run before the server has the tab in the conversation's group again:
+    // a message committed in between would be in neither the read nor a push (spec §3.2).
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const order: string[] = [];
+    manager.onConnected(() => order.push('listener'));
+    let finishJoin: () => void = () => undefined;
+    connection.invoke.mockImplementation(async (method: unknown) => {
+      if (method !== 'JoinConversation') return undefined;
+      await new Promise<void>((resolve) => (finishJoin = resolve));
+      order.push('joined');
+      return undefined;
+    });
+    manager.joinConversation('c1');
+
+    const started = manager.start();
+    await flush();
+    expect(order).toEqual([]);
+    finishJoin();
+    await started;
+    expect(order).toEqual(['joined', 'listener']);
+
+    order.length = 0;
+    connection.serverAborts();
+    connection.reconnects();
+    await flush();
+    expect(order).toEqual([]);
+    finishJoin();
+    await flush();
+    expect(order).toEqual(['joined', 'listener']);
+  });
+
+  it('INV03_INV68_tells_listeners_after_a_refused_rejoin_too', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const listener = vi.fn();
+    manager.onConnected(listener);
+    connection.invoke.mockImplementation(async (method: unknown) => {
+      if (method === 'JoinConversation') throw new Error('denied');
+      return undefined;
+    });
+    manager.joinConversation('c1');
+
+    await manager.start();
+
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells no listener for a connection that was stopped while its joins were pending', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const listener = vi.fn();
+    manager.onConnected(listener);
+    let finishJoin: () => void = () => undefined;
+    connection.invoke.mockImplementation(async (method: unknown) => {
+      if (method === 'JoinConversation') await new Promise<void>((resolve) => (finishJoin = resolve));
+      return undefined;
+    });
+    manager.joinConversation('c1');
+
+    const started = manager.start();
+    await flush();
+    await manager.stop();
+    finishJoin();
+    await started;
+
+    expect(listener).not.toHaveBeenCalled();
   });
 });
 
