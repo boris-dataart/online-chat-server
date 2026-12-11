@@ -97,12 +97,26 @@ describe('identity api', () => {
 
     await api.signOut();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/identity/sign-out', expect.objectContaining({ method: 'POST' }));
+    // A form post from another origin cannot add this header, so it cannot sign the user out.
+    expect(lastInit(fetchMock).headers).toMatchObject({ 'X-Requested-With': 'chat-web' });
 
     await api.revokeSession('0193d1f0-aaaa-7bbb-8ccc-000000000001');
     expect(fetchMock).toHaveBeenLastCalledWith(
       '/api/identity/sessions/0193d1f0-aaaa-7bbb-8ccc-000000000001',
       expect.objectContaining({ method: 'DELETE' }),
     );
+  });
+
+  it('INV24_sends_the_custom_header_on_sign_out_only', async () => {
+    const fetchMock = fakeFetch(() => new Response(null, { status: 204 }));
+    const api = createIdentityApi(createHttpClient(fetchMock));
+
+    await api.revokeSession('0193d1f0-aaaa-7bbb-8ccc-000000000001');
+    await api.changePassword({ currentPassword: 'old-pass-1', newPassword: 'new-pass-2' });
+    await api.signIn({ email: 'a@b.co', password: 'pw-123456', keepSignedIn: true });
+    for (const call of fetchMock.mock.calls) {
+      expect((call[1]?.headers ?? {}) as Record<string, string>).not.toHaveProperty('X-Requested-With');
+    }
   });
 
   it('deletes the account with the password in a DELETE body', async () => {
