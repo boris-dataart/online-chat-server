@@ -114,7 +114,7 @@ export function Sidebar() {
   const roomsStore = useRooms();
   const contactsStore = useContacts();
   const { rooms, invitations } = roomsStore;
-  const { friends, incoming } = contactsStore;
+  const { friends, incoming, former } = contactsStore;
   const unread = useUnread();
   const roomMatch = useMatch('/rooms/:roomId');
   const directMatch = useMatch('/direct/:userId');
@@ -126,6 +126,7 @@ export function Sidebar() {
   const publicRooms = rooms.filter((r) => r.visibility === 'Public' && matches(r.name));
   const privateRooms = rooms.filter((r) => r.visibility === 'Private' && matches(r.name));
   const visibleFriends = friends.filter((f) => matches(f.username));
+  const visibleFormer = former.filter((f) => matches(f.username));
   const compact = activeRoomId !== undefined;
   const pinned = (list: RoomView[]) => {
     const active = list.find((r) => r.id === activeRoomId);
@@ -221,6 +222,31 @@ export function Sidebar() {
             ))}
           </ul>
         </Group>
+        {former.length > 0 ? (
+          <Group
+            title="Former contacts"
+            count={visibleFormer.length}
+            empty={<p className={styles.groupEmpty}>No matching contacts.</p>}
+          >
+            <ul className={styles.items}>
+              {visibleFormer.map((contact) => (
+                <li key={contact.userId}>
+                  <NavLink
+                    to={`/direct/${contact.userId}`}
+                    className={({ isActive }) =>
+                      `${styles.item} ${isActive || directMatch?.params.userId === contact.userId ? styles.itemActive : ''}`
+                    }
+                    title={contact.reason === 'blocked' ? `${contact.username} (blocked, read-only)` : `${contact.username} (read-only)`}
+                  >
+                    <span className="truncate">{contact.username}</span>
+                    {contact.reason === 'blocked' ? <span className={styles.itemMeta}>blocked</span> : null}
+                    <UnreadBadge count={unread.countForUser(contact.userId)} />
+                  </NavLink>
+                </li>
+              ))}
+            </ul>
+          </Group>
+        ) : null}
         <NavLink to="/contacts" className={styles.sidebarLink}>
           {incoming.length > 0 ? `Contacts and requests (${incoming.length} new)` : 'Contacts and requests'}
         </NavLink>

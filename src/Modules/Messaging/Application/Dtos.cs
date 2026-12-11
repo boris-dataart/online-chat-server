@@ -2,7 +2,16 @@ using ChatServer.Shared.Contracts;
 
 namespace ChatServer.Modules.Messaging.Application;
 
-internal sealed record ConversationDto(Guid Id, string Kind, Guid? RoomId, Guid? OtherUserId, string Access);
+/// <summary>
+/// <c>Reason</c> says why a read-only personal chat is read-only (<c>blocked</c> by the caller, or <c>no_longer_friends</c>);
+/// it is null for rooms, writable chats and a state that could not be read. A ban by the other user reads as <c>no_longer_friends</c>.
+/// </summary>
+internal sealed record ConversationDto(Guid Id, string Kind, Guid? RoomId, Guid? OtherUserId, string Access, string? Reason = null);
+
+/// <summary>A personal chat that exists but is not with a current friend. <c>Username</c> is "Deleted user" for a removed account (spec §8.1).</summary>
+internal sealed record FormerContactDto(Guid ConversationId, Guid UserId, string Username, string Reason);
+
+internal sealed record FormerContactsDto(IReadOnlyList<FormerContactDto> Contacts);
 
 internal sealed record AttachmentDto(Guid Id, string FileName, string ContentType, long SizeBytes, bool IsImage, string? Comment)
 {

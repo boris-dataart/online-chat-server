@@ -1,8 +1,8 @@
-import { screen, within } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { act } from '@testing-library/react';
-import { alice, createFakeApi, createFakeHub, friend, member, renderApp, room } from '../test/fakeApi';
+import { alice, createFakeApi, createFakeHub, formerContact, friend, member, renderApp, room } from '../test/fakeApi';
 
 function setup() {
   const api = createFakeApi(alice);
@@ -115,5 +115,69 @@ describe('Sidebar', () => {
     renderApp(api, '/');
     const link = await within(await sidebarOf()).findByRole('link', { name: 'Invitations (1)' });
     expect(link).toHaveAttribute('href', '/rooms/private');
+  });
+
+  it('INV42_a_Former_contacts_section_lists_frozen_chats_apart_from_the_friends', async () => {
+    const api = setup();
+    api.messaging.formerContacts.mockResolvedValue([
+      formerContact('u-dave', 'dave', 'no_longer_friends'),
+      formerContact('u-erin', 'erin', 'blocked'),
+      formerContact('u-gone', 'Deleted user', 'no_longer_friends'),
+    ]);
+    api.messaging.unread.mockResolvedValue({
+      conversations: [{ conversationId: 'c-direct-u-dave', count: 2, kind: 'direct', roomId: null, otherUserId: 'u-dave' }],
+    });
+    renderApp(api, '/');
+    const sidebar = await sidebarOf();
+
+    const toggle = await within(sidebar).findByRole('button', { name: 'Former contacts' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    const dave = within(sidebar).getByRole('link', { name: /dave/ });
+    expect(dave).toHaveAttribute('href', '/direct/u-dave');
+    expect(within(dave).getByText('2')).toBeInTheDocument();
+    expect(within(sidebar).getByRole('link', { name: /erin/ })).toHaveAttribute('href', '/direct/u-erin');
+    expect(within(within(sidebar).getByRole('link', { name: /erin/ })).getByText('blocked')).toBeInTheDocument();
+    expect(within(sidebar).getByRole('link', { name: /Deleted user/ })).toHaveAttribute('href', '/direct/u-gone');
+    // Friends stay where they were, and a former contact is not a friend.
+    expect(within(sidebar).getByRole('button', { name: 'Friends' })).toHaveTextContent('2');
+    expect(within(toggle.parentElement as HTMLElement).queryByRole('link', { name: /bob/ })).not.toBeInTheDocument();
+  });
+
+  it('INV42_the_Former_contacts_section_is_absent_without_former_contacts', async () => {
+    renderApp(setup(), '/');
+    const sidebar = await sidebarOf();
+    await within(sidebar).findByRole('link', { name: /bob/ });
+
+    expect(within(sidebar).queryByRole('button', { name: 'Former contacts' })).not.toBeInTheDocument();
+  });
+
+  it('INV42_search_filters_the_former_contacts_too', async () => {
+    const user = userEvent.setup();
+    const api = setup();
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-dave', 'dave'), formerContact('u-erin', 'erin', 'blocked')]);
+    renderApp(api, '/');
+    const sidebar = await sidebarOf();
+    await within(sidebar).findByRole('link', { name: /dave/ });
+
+    await user.type(within(sidebar).getByRole('searchbox', { name: 'Search my rooms and contacts' }), 'er');
+
+    expect(within(sidebar).getByRole('link', { name: /erin/ })).toBeInTheDocument();
+    expect(within(sidebar).queryByRole('link', { name: /dave/ })).not.toBeInTheDocument();
+  });
+
+  it('INV42_befriending_again_moves_a_former_contact_back_to_the_friends_on_the_next_refresh', async () => {
+    const hub = createFakeHub();
+    const api = setup();
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-dave', 'dave')]);
+    renderApp(api, '/', hub);
+    const sidebar = await sidebarOf();
+    await within(sidebar).findByRole('button', { name: 'Former contacts' });
+
+    api.messaging.formerContacts.mockResolvedValue([]);
+    api.social.friends.mockResolvedValue([friend('u-bob', 'bob'), friend('u-dave', 'dave')]);
+    act(() => hub.emit('FriendRequestsChanged', {}));
+
+    expect(await within(sidebar).findByRole('link', { name: /dave/ })).toBeInTheDocument();
+    await waitFor(() => expect(within(sidebar).queryByRole('button', { name: 'Former contacts' })).not.toBeInTheDocument());
   });
 });

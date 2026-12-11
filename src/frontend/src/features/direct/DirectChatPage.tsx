@@ -28,7 +28,7 @@ export function DirectChatPage() {
 
 function DirectChat({ userId }: { userId: string }) {
   const { messaging } = useApi();
-  const { friends, bans } = useContacts();
+  const { friends, bans, former, loaded: contactsLoaded } = useContacts();
 
   const load = useCallback((): Promise<ConversationDto> => messaging.openDirect(userId), [messaging, userId]);
   const { state, reload } = useLoad(load);
@@ -50,8 +50,11 @@ function DirectChat({ userId }: { userId: string }) {
     }
   }, [conversationId, reload]);
 
-  const blockedByMe = bans.some((b) => b.userId === userId);
-  const knownName = friends.find((f) => f.userId === userId)?.username ?? bans.find((b) => b.userId === userId)?.username;
+  const banByMe = bans.some((b) => b.userId === userId);
+  const knownName =
+    friends.find((f) => f.userId === userId)?.username ??
+    bans.find((b) => b.userId === userId)?.username ??
+    former.find((f) => f.userId === userId)?.username;
   const title = knownName ?? 'Personal chat';
 
   if (state.status === 'loading') {
@@ -63,6 +66,7 @@ function DirectChat({ userId }: { userId: string }) {
   }
 
   if (state.status === 'error') {
+    const blockedByMe = banByMe;
     const error = state.error;
     const unavailable = error instanceof ApiError && error.code === MessagingErrors.directChatUnavailable;
     const noSuchUser = error instanceof ApiError && error.status === 404;
@@ -100,11 +104,19 @@ function DirectChat({ userId }: { userId: string }) {
   const conversation = state.data;
   const readOnly = conversation.access !== 'readwrite';
   const name = knownName ?? 'this user';
+  // The server's reason decides (ADR-0025). Without one (not told, or the read failed) the ban list still says "I blocked
+  // them", and anything else stays neutral, because a ban by the other user must not be told apart from an unfriending.
+  // An unblock pushes no ConversationStateChanged, so a loaded ban list that no longer holds them overrides a stale "blocked".
+  const reported = conversation.reason === 'blocked' && contactsLoaded && !banByMe ? 'no_longer_friends' : conversation.reason;
+  const why = !readOnly ? null : (reported ?? (banByMe ? 'blocked' : null));
+  const blockedByMe = why === 'blocked';
   const reason = !readOnly
     ? null
     : blockedByMe
       ? `You blocked ${name}. This chat is read-only.`
-      : 'This chat is read-only: you are no longer friends, or one of you has blocked the other.';
+      : why === 'no_longer_friends'
+        ? `You and ${name} are no longer friends. This chat is read-only.`
+        : 'This chat is read-only: you are no longer friends, or one of you has blocked the other.';
 
   return (
     <ChatView
@@ -125,6 +137,11 @@ function DirectChat({ userId }: { userId: string }) {
               <>
                 You blocked <strong>{name}</strong>. The history is kept but nobody can add, edit or delete messages. Unblocking in{' '}
                 <Link to="/contacts">Contacts</Link> does not restore the friendship.
+              </>
+            ) : why === 'no_longer_friends' ? (
+              <>
+                You and <strong>{name}</strong> are no longer friends. The history is kept but nobody can add, edit or delete messages. Send a
+                friend request in <Link to="/contacts">Contacts</Link> to chat again.
               </>
             ) : (
               <>

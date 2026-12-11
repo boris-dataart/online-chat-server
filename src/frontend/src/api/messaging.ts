@@ -2,8 +2,14 @@ import { Limits } from '../limits';
 import type { HttpClient } from './http';
 import type { MessageDto } from '../realtime/events';
 
-/** `readonly` covers both a user ban and a lapsed friendship: the API does not tell them apart. */
+/** `readonly` covers both a user ban and a lapsed friendship; `reason` on the conversation or the former contact tells them apart. */
 export type ConversationAccessMode = 'readwrite' | 'readonly' | 'none';
+
+/**
+ * Why a personal chat is frozen, from my side (ADR-0025): `blocked` only when I banned them. A ban by the other user is
+ * `no_longer_friends`, so a banned user cannot tell it from an unfriending (INV-41).
+ */
+export type FormerContactReason = 'blocked' | 'no_longer_friends';
 
 export interface ConversationDto {
   id: string;
@@ -11,6 +17,16 @@ export interface ConversationDto {
   roomId: string | null;
   otherUserId: string | null;
   access: ConversationAccessMode;
+  /** Set for a read-only personal chat; null or absent otherwise, or when the server could not tell (the banner then stays neutral). */
+  reason?: FormerContactReason | null;
+}
+
+/** A personal chat that exists but is not with a current friend. `username` is "Deleted user" for a removed account. */
+export interface FormerContactView {
+  conversationId: string;
+  userId: string;
+  username: string;
+  reason: FormerContactReason;
 }
 
 export interface MessagePage {
@@ -76,6 +92,8 @@ export interface MessagingApi {
   /** Moves the read marker forward to `lastReadMessageId`, which must still exist in the conversation. */
   markRead(conversationId: string, lastReadMessageId: number): Promise<void>;
   unread(signal?: AbortSignal): Promise<UnreadView>;
+  /** My personal chats that are not with a current friend, by name. Another user's chats never appear. */
+  formerContacts(): Promise<FormerContactView[]>;
 }
 
 const enc = encodeURIComponent;
@@ -99,5 +117,6 @@ export function createMessagingApi(http: HttpClient): MessagingApi {
     markRead: (conversationId, lastReadMessageId) =>
       http.request(`${base}/conversations/${enc(conversationId)}/read`, { method: 'PUT', body: { lastReadMessageId } }),
     unread: (signal) => http.request(`${base}/unread`, signal ? { signal } : {}),
+    formerContacts: async () => (await http.request<{ contacts: FormerContactView[] }>(`${base}/former-contacts`)).contacts,
   };
 }

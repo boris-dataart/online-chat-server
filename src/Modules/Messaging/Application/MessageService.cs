@@ -38,13 +38,15 @@ internal sealed partial class MessageService(
             return Result.Fail<ConversationDto>(new ValidationError("direct_with_self", "You cannot message yourself."));
         }
 
-        if (await users.FindByIdAsync(other, ct) is null)
+        // An existing chat opens in whatever state it is in, also when the other account is gone (spec §8.1): the caller
+        // is one of its two participants by construction, so this reveals nothing. Only a first open needs a live user.
+        var (low, high) = Conversation.Canonical(me.Value, other.Value);
+        var existing = await FindDirectAsync(low, high, ct);
+        if (existing is null && await users.FindByIdAsync(other, ct) is null)
         {
             return Result.Fail<ConversationDto>(new NotFoundError("user_not_found", "User not found."));
         }
 
-        var (low, high) = Conversation.Canonical(me.Value, other.Value);
-        var existing = await FindDirectAsync(low, high, ct);
         if (existing is null)
         {
             var gate = await directChats.GetStateAsync(me, other, ct) switch
@@ -518,12 +520,35 @@ internal sealed partial class MessageService(
             ConversationAccess.ReadOnly => "readonly",
             _ => "none",
         };
+        var other = conversation.OtherParticipant(me.Value);
         return new ConversationDto(
             conversation.Id,
             conversation.Kind == ConversationKind.Room ? "room" : "direct",
             conversation.RoomId,
-            conversation.OtherParticipant(me.Value),
-            accessName);
+            other,
+            accessName,
+            level == ConversationAccess.ReadOnly && other is { } peer ? await ReadOnlyReasonAsync(me, new UserId(peer), ct) : null);
+    }
+
+    /// <summary>Why a personal chat is read-only, from the caller's side (ADR-0025). A read that fails leaves the reason out: the chat stays read-only.</summary>
+    private async Task<string?> ReadOnlyReasonAsync(UserId me, UserId other, CancellationToken ct)
+    {
+        try
+        {
+            var standings = await directChats.GetStandingsAsync(me, [other], ct);
+            return FormerContactReason.Of(standings.TryGetValue(other, out var standing) ? standing : null);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            throw;
+        }
+#pragma warning disable CA1031 // Fail closed: the access level was already decided; an unknown reason is just no reason.
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogReasonFailed(logger, ex, other);
+            return null;
+        }
     }
 
     private async Task<IReadOnlyList<MessageDto>> BuildAsync(
@@ -614,4 +639,7 @@ internal sealed partial class MessageService(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Room role check failed for room {RoomId}; treating as no access")]
     private static partial void LogRoleCheckFailed(ILogger logger, Exception ex, RoomId roomId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not read why the chat with {OtherUserId} is read-only; leaving the reason out")]
+    private static partial void LogReasonFailed(ILogger logger, Exception ex, UserId otherUserId);
 }
