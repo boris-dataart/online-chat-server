@@ -275,6 +275,7 @@ public sealed class FormerContactsTests(ChatServerFixture fx)
     {
         var http = host.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
         http.DefaultRequestHeaders.Add("Cookie", $"chat_session={user.Token}");
+        http.DefaultRequestHeaders.Add("X-Requested-With", "chat-web");
         return new TestUser(user.Id, user.Token, http);
     }
 

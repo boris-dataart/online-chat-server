@@ -12,13 +12,4 @@ internal static class Problems
         Error error = new UnauthorizedError("identity.unauthorized", "Not signed in.");
         return error.ToProblem();
     }
-
-    /// <summary>A sign-out without the marker header could be a forged cross-site form post (INV-24): refused, nothing revoked.</summary>
-    public static IResult SignOutHeaderRequired()
-    {
-        Error error = new ValidationError(
-            "identity.sign_out_header_required",
-            $"Sign-out requires the {SignOutEndpoint.RequiredHeader}: {SignOutEndpoint.RequiredHeaderValue} header.");
-        return error.ToProblem();
-    }
 }

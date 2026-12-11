@@ -81,6 +81,7 @@ public sealed class SocialRoomsHost
         var username = (await Fixture.ScalarAsync<string>("SELECT username FROM identity.users WHERE id = $1", id))!;
         var client = Factory.CreateClient();
         client.DefaultRequestHeaders.Add("Cookie", $"chat_session={token}");
+        client.DefaultRequestHeaders.Add("X-Requested-With", "chat-web");
         return new SeededUser { Id = new UserId(id), Username = username, Client = client };
     }
 

@@ -368,6 +368,7 @@ public sealed class AttachmentsApiTests(ChatServerFixture fx)
     {
         var http = world.Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
         http.DefaultRequestHeaders.Add("Cookie", $"chat_session={existing.Token}");
+        http.DefaultRequestHeaders.Add("X-Requested-With", "chat-web");
         return Task.FromResult(new TestUser(existing.Id, existing.Token, http));
     }
 
