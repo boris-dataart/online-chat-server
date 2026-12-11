@@ -29,6 +29,27 @@ public sealed class OptionsLimitTests
     }
 
     [Fact]
+    public void INV31_afk_threshold_cannot_exceed_spec()
+    {
+        var validator = new PresenceOptionsValidator();
+        var limit = (int)Limits.AfkThreshold.TotalSeconds;
+
+        Assert.True(validator.Validate(null, new PresenceOptions { AfkThresholdSeconds = limit }).Succeeded);
+        Assert.True(validator.Validate(null, new PresenceOptions { AfkThresholdSeconds = 2 }).Succeeded);
+        Assert.True(validator.Validate(null, new PresenceOptions { AfkThresholdSeconds = limit + 1 }).Failed);
+        Assert.True(validator.Validate(null, new PresenceOptions { AfkThresholdSeconds = 0 }).Failed);
+    }
+
+    [Fact]
+    public void INV04_presence_status_has_one_wire_spelling()
+    {
+        Assert.Equal("online", PresenceStatus.Online.ToWireName());
+        Assert.Equal("afk", PresenceStatus.Afk.ToWireName());
+        Assert.Equal("offline", PresenceStatus.Offline.ToWireName());
+        Assert.Equal("offline", ((PresenceStatus)99).ToWireName());
+    }
+
+    [Fact]
     public void INV04_presence_sweep_must_fit_two_second_budget()
     {
         var validator = new PresenceOptionsValidator();
