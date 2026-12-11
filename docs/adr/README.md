@@ -27,3 +27,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0020](0020-accepted-trade-offs.md) | Accepted trade-offs of the first release (the Known gaps that are deliberate, with reopen conditions) | Accepted |
 | [0021](0021-read-marker-push.md) | Push read-marker moves to the reader's own user group (supersedes the read-marker part of 0018) | Accepted |
 | [0022](0022-membership-and-contacts-push.md) | Push room-access, invitation and friend-request changes as "re-read" hints (supersedes the no-push part of 0017) | Accepted |
+| [0024](0024-attachment-claim-binding.md) | Claim, commit, bind: attachment binding survives a crash after the message commit (supersedes the `MessagePosted` part of 0015 and 0013) | Accepted |

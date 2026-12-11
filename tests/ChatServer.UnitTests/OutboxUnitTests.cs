@@ -59,10 +59,11 @@ public sealed class OutboxUnitTests
         var registry = new DurableEventRegistry();
 
         Assert.Equal(
-            ["ConversationDeleted", "FriendshipEnded", "RoomDeleted", "RoomMemberRemoved", "UserBanned", "UserDeleted"],
+            ["ConversationDeleted", "FriendshipEnded", "MessageAttachmentsClaimed", "RoomDeleted", "RoomMemberRemoved", "UserBanned", "UserDeleted"],
             registry.Types.Select(t => t.Name).Order().ToArray());
         Assert.All(registry.Types, t => Assert.Same(t, registry.Resolve(DurableEventRegistry.NameOf(t))));
         Assert.Null(registry.Resolve("PresenceChanged")); // ephemeral events are never stored
+        Assert.Null(registry.Resolve("MessagePosted")); // retired by ADR-0024: nothing consumed it once binding moved to MessageAttachmentsClaimed
     }
 
     [Fact]
@@ -79,6 +80,7 @@ public sealed class OutboxUnitTests
             new RoomMemberRemoved(RoomId.New(), u1, RemovedBy: null, Banned: false) { OccurredAt = at },
             new UserBanned(u1, u2) { OccurredAt = at },
             new FriendshipEnded(u1, u2) { OccurredAt = at },
+            new MessageAttachmentsClaimed(ConversationId.New(), new MessageId(42), u1, Guid.CreateVersion7(), [new AttachmentId(Guid.CreateVersion7()), new AttachmentId(Guid.CreateVersion7())]) { OccurredAt = at },
         ];
 
         foreach (var original in events)
@@ -86,7 +88,16 @@ public sealed class OutboxUnitTests
             var json = DurableEventRegistry.Serialize(original);
             var copy = DurableEventRegistry.Deserialize(original.GetType(), json);
 
-            Assert.Equal(original, copy);
+            Assert.Equal(json, DurableEventRegistry.Serialize((IDurableIntegrationEvent)copy!)); // a list member breaks record equality (reference), so compare the stored form too
+            if (original is not MessageAttachmentsClaimed)
+            {
+                Assert.Equal(original, copy);
+            }
+            else
+            {
+                Assert.Equal(((MessageAttachmentsClaimed)original).AttachmentIds, ((MessageAttachmentsClaimed)copy!).AttachmentIds);
+            }
+
             Assert.Equal(original.EventId, copy!.EventId);
             Assert.Equal(at, copy.OccurredAt);
         }

@@ -26,7 +26,7 @@ public static class AttachmentsModule
         services.AddScoped<AttachmentAccessGuard>();
         services.AddScoped<UploadService>();
         services.AddScoped<IAttachmentCatalog, AttachmentCatalog>();
-        services.AddScoped<IIntegrationEventHandler<MessagePosted>, MessagePostedHandler>();
+        services.AddScoped<IIntegrationEventHandler<MessageAttachmentsClaimed>, MessageAttachmentsClaimedHandler>();
         services.AddScoped<IIntegrationEventHandler<ConversationDeleted>, ConversationDeletedHandler>();
         return services;
     }

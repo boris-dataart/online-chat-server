@@ -38,7 +38,7 @@ C4Component
     Rel(identity, bus, "UserDeleted, SessionRevoked")
     Rel(social, bus, "UserBanned, FriendshipEnded")
     Rel(rooms, bus, "RoomDeleted, RoomMemberRemoved")
-    Rel(messaging, bus, "ConversationDeleted, MessagePosted")
+    Rel(messaging, bus, "ConversationDeleted, MessageAttachmentsClaimed")
     Rel(presence, bus, "PresenceChanged")
     Rel(bus, sessions, "SessionRevoked")
     Rel(notifier, subs, "group removal")
@@ -87,8 +87,8 @@ flowchart TB
 | Identity | `identity` | users, sessions, password_reset_tokens, outbox_messages | `IUserDirectory`, session auth scheme; publishes `UserDeleted`, `SessionRevoked` | n/a |
 | Social | `social` | friend_requests, friendships, user_bans, outbox_messages, inbox_messages | `IDirectChatPolicy`, `IPresenceObserverSource` (friends); publishes `UserBanned`, `FriendshipEnded` | `IUserDirectory`, `IPresenceTracker`, `IRealtimeNotifier` (`FriendRequestsChanged`, ADR-0022), `UserDeleted` |
 | Rooms | `rooms` | rooms, room_members, room_bans, room_invitations, outbox_messages, inbox_messages | `IRoomAccessQuery`, `IPresenceObserverSource` (co-members); publishes `RoomDeleted`, `RoomMemberRemoved` | `IUserDirectory`, `IDirectChatPolicy`, `IRealtimeNotifier` (`RoomAccessChanged`, `InvitationsChanged`, ADR-0022), `UserDeleted`, `UserBanned` |
-| Messaging | `messaging` | conversations, messages, read_markers, outbox_messages, inbox_messages | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessagePosted`, `MessageDeleted` (no consumer yet) | `IRoomAccessQuery`, `IDirectChatPolicy`, `IUserDirectory`, `IAttachmentCatalog`, `IRealtimeNotifier`, `RoomDeleted`, `RoomMemberRemoved`, `UserBanned`, `FriendshipEnded` |
-| Attachments | `attachments` | attachments (+ files on the volume), inbox_messages | `IAttachmentCatalog` | `IConversationAccessQuery`, `ConversationDeleted`, `MessagePosted` |
+| Messaging | `messaging` | conversations, messages, read_markers, outbox_messages, inbox_messages | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessageAttachmentsClaimed`, `MessageDeleted` (no consumer yet) | `IRoomAccessQuery`, `IDirectChatPolicy`, `IUserDirectory`, `IAttachmentCatalog`, `IRealtimeNotifier`, `RoomDeleted`, `RoomMemberRemoved`, `UserBanned`, `FriendshipEnded` |
+| Attachments | `attachments` | attachments (+ files on the volume), inbox_messages | `IAttachmentCatalog` (read, `ClaimAsync`, `ReleaseAsync`) | `IConversationAccessQuery`, `ConversationDeleted`, `MessageAttachmentsClaimed` |
 | Presence | `presence` (reserved, no tables) | in-memory tab map | `IPresenceTracker`; publishes `PresenceChanged` | `IPresenceObserverSource` (implemented by Social and Rooms), `IRealtimeNotifier` |
 | Host | none | hub, `HubSessionRegistry`, `ConversationSubscriptions` | `IRealtimeNotifier`, `IIntegrationEventPublisher` | `IPresenceTracker`, `IConversationAccessQuery`, `SessionRevoked` |
 
@@ -96,6 +96,8 @@ Each Shared contract has exactly one implementation, except `IPresenceObserverSo
 
 ADR-0006 lists the events that existed when it was accepted. This table is the current list; ADR-0012 added `SessionRevoked`, ADR-0013 added `IAttachmentCatalog` and `IPresenceObserverSource`.
 
-**Durable and ephemeral events (ADR-0015):** `UserDeleted`, `RoomDeleted`, `RoomMemberRemoved`, `ConversationDeleted`, `UserBanned` and `FriendshipEnded` are written to the publisher's `outbox_messages` in the same transaction as the change, and delivered after the commit or by the background dispatcher (at least once, with backoff). Consumers that change state record an `inbox_messages` marker in their own transaction, so each applies an event once. `PresenceChanged`, `SessionRevoked`, `MessagePosted` and `MessageDeleted` stay in-process.
+**Durable and ephemeral events (ADR-0015):** `UserDeleted`, `RoomDeleted`, `RoomMemberRemoved`, `ConversationDeleted`, `UserBanned`, `FriendshipEnded` and `MessageAttachmentsClaimed` are written to the publisher's `outbox_messages` in the same transaction as the change, and delivered after the commit or by the background dispatcher (at least once, with backoff). Consumers that change state record an `inbox_messages` marker in their own transaction, so each applies an event once. `PresenceChanged`, `SessionRevoked` and `MessageDeleted` stay in-process. `MessagePosted` no longer exists as an event (ADR-0024).
+
+**Sending a message with files (INV-83, ADR-0024):** Messaging asks `IAttachmentCatalog.ClaimAsync` to hold the drafts for this send, then in one transaction inserts the message and writes `MessageAttachmentsClaimed` to its outbox. After the commit the event is delivered inline (or by the background dispatcher after a crash) and Attachments binds the drafts that still carry the claim token. A claim that no message ever used expires.
 
 **Room deletion (INV-70, INV-54):** Rooms deletes the room and writes `RoomDeleted` to its outbox in one transaction. Messaging then, in one transaction, deletes the conversation (its messages cascade) and writes `ConversationDeleted` to its outbox. Attachments deletes the rows and commits, and only then deletes the files. `ConversationDeleted` also has a second Messaging handler that pushes it to the conversation's group and drops every open tab from it (INV-68); it is retried on its own. Rooms then publishes `RoomMemberRemoved` per member (spec §8.3).

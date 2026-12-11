@@ -30,6 +30,8 @@ internal sealed class AttachmentsDbContext(DbContextOptions<AttachmentsDbContext
             b.HasIndex(a => a.StorageKey).IsUnique();
             b.HasIndex(a => a.ConversationId);
             b.HasIndex(a => a.MessageId);
+            // Claims are looked up by token when a send releases or binds them (ADR-0024); most rows have none.
+            b.HasIndex(a => a.ClaimToken).HasFilter("claim_token IS NOT NULL");
         });
     }
 }
