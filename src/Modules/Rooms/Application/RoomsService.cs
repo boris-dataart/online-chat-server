@@ -373,6 +373,7 @@ internal sealed class RoomsService(
 
     public async Task<Result<Unit>> LeaveAsync(UserId me, Guid roomId, CancellationToken ct)
     {
+        List<Guid> withdrawnFor;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             if (await LockRoomAsync(roomId, ct) is null)
@@ -387,12 +388,18 @@ internal sealed class RoomsService(
             }
 
             await db.Members.Where(m => m.RoomId == roomId && m.UserId == me.Value).ExecuteDeleteAsync(ct);
+            withdrawnFor = await WithdrawInvitationsSentByAsync(roomId, me.Value, ct);
             await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), me, RemovedBy: null, Banned: false), ct);
             await tx.CommitAsync(ct);
         }
 
         await outbox.DispatchAsync(); // before the push: a slow push must not delay dropping the subscription (INV-68)
         await pushes.AccessChangedAsync(roomId, [me.Value]);
+        if (withdrawnFor.Count > 0)
+        {
+            await pushes.InvitationsChangedAsync(roomId, withdrawnFor);
+        }
+
         return Result.Ok();
     }
 
@@ -416,7 +423,7 @@ internal sealed class RoomsService(
     /// <summary>INV-65: removal by an admin IS a ban, recorded with <c>banned_by</c> and <c>banned_at</c>.</summary>
     public async Task<Result<Unit>> RemoveMemberAsync(UserId actor, Guid roomId, UserId target, CancellationToken ct)
     {
-        int droppedInvitations;
+        var invitationsChangedFor = new List<Guid>();
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             if (await LockRoomAsync(roomId, ct) is null)
@@ -437,7 +444,12 @@ internal sealed class RoomsService(
             }
 
             await db.Members.Where(m => m.RoomId == roomId && m.UserId == target.Value).ExecuteDeleteAsync(ct);
-            droppedInvitations = await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == target.Value).ExecuteDeleteAsync(ct);
+            if (await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == target.Value).ExecuteDeleteAsync(ct) > 0)
+            {
+                invitationsChangedFor.Add(target.Value);
+            }
+
+            invitationsChangedFor.AddRange(await WithdrawInvitationsSentByAsync(roomId, target.Value, ct));
             // The target has a role, so by RoleOfAsync they are not banned yet.
             db.Bans.Add(new RoomBan { RoomId = roomId, UserId = target.Value, BannedBy = actor.Value, BannedAt = clock.GetUtcNow() });
             await db.SaveChangesAsync(ct);
@@ -448,10 +460,11 @@ internal sealed class RoomsService(
 
         await outbox.DispatchAsync(); // before the pushes: a slow push must not delay cutting the removed user off (INV-68)
         await pushes.AccessChangedAsync(roomId, [target.Value]);
-        if (droppedInvitations > 0)
+        if (invitationsChangedFor.Count > 0)
         {
-            await pushes.InvitationsChangedAsync(roomId, [target.Value]);
+            await pushes.InvitationsChangedAsync(roomId, invitationsChangedFor);
         }
+
         return Result.Ok();
     }
 
@@ -668,6 +681,25 @@ internal sealed class RoomsService(
     }
 
     // ---- helpers --------------------------------------------------------------------------
+
+    /// <summary>
+    /// An invitation stands only while its inviter is a member (ADR-0037, INV-69): one who leaves or is removed takes their
+    /// pending invitations to the room with them, as a deleted account already does. Run under the room lock, so no
+    /// invitation from them can be added meanwhile. Returns the invitees, who are told their list changed.
+    /// </summary>
+    private async Task<List<Guid>> WithdrawInvitationsSentByAsync(Guid roomId, Guid inviterId, CancellationToken ct)
+    {
+        var invitees = await db.Invitations
+            .Where(i => i.RoomId == roomId && i.InviterId == inviterId)
+            .Select(i => i.InviteeId)
+            .ToListAsync(ct);
+        if (invitees.Count > 0)
+        {
+            await db.Invitations.Where(i => i.RoomId == roomId && i.InviterId == inviterId).ExecuteDeleteAsync(ct);
+        }
+
+        return invitees;
+    }
 
     private static Error NameTaken => new ConflictError("rooms.name_taken", "A room with this name already exists.");
 
