@@ -20,7 +20,9 @@ Judge every finding against this hierarchy (a higher source wins, see `CLAUDE.md
 Do not report as new defects:
 - anything already listed under "Known gaps" in `docs/invariants.md` (mention it only if the diff makes it worse);
 - behaviour that spec §8 or an accepted ADR explicitly chooses (for example: password change ends no session; authored messages in other rooms and DMs survive account deletion);
-- the missing web UI or Jabber/XMPP, which are out of scope for now (ADR-0010). UI-only rules (autoscroll, accordion layout) cannot be checked server-side.
+- Jabber/XMPP, which is out of scope for now (ADR-0010).
+
+The web client (`src/frontend/`, ADR-0016, ADR-0017, ADR-0018) and its nginx proxy (`src/frontend/nginx.conf`) are in scope. Check the traps that can lose or leak data: a stale or wrong view after a reconnect or a role change (ADR-0017), a message-stream gap (ADR-0018), a URL, log line or storage entry carrying a token, a UI that hides an access decision the server does not enforce, and a proxy rule that breaks the session cookie, the WebSocket upgrade or the upload size limit. Pure layout rules (autoscroll, accordion, truncation) are covered by the frontend tests, not here.
 
 Focus on subtle concurrency, domain-rule, scale, state and contract traps, not cosmetic style.
 

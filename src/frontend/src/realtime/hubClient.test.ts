@@ -73,6 +73,77 @@ function manualTimers() {
 
 const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+describe('hub manager status (connection banner)', () => {
+  it('INV24_status_follows_connecting_connected_reconnecting_connected_and_idle_after_stop', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const seen: string[] = [];
+    manager.onStatusChange(() => seen.push(manager.status));
+    expect(manager.status).toBe('idle');
+
+    await manager.start();
+    connection.serverAborts();
+    await flush();
+    connection.reconnects();
+    await manager.stop();
+
+    expect(seen).toEqual(['connecting', 'connected', 'reconnecting', 'connected', 'idle']);
+  });
+
+  it('is reconnecting while the first connect keeps failing, and keeps retrying', async () => {
+    const connection = new FakeConnection();
+    connection.failStart = true;
+    const { timers, runAll } = manualTimers();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true, timers });
+
+    await manager.start();
+    expect(manager.status).toBe('reconnecting');
+
+    connection.failStart = false;
+    runAll();
+    await flush();
+    expect(manager.status).toBe('connected');
+  });
+
+  it('is reconnecting when the built-in reconnect gives up, until the retry succeeds', async () => {
+    const connection = new FakeConnection();
+    const { timers, runAll } = manualTimers();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true, timers });
+    await manager.start();
+
+    connection.closes();
+    await flush();
+    expect(manager.status).toBe('reconnecting');
+
+    runAll();
+    await flush();
+    expect(manager.status).toBe('connected');
+  });
+
+  it('INV24_goes_idle_when_the_session_is_gone_so_no_banner_outlives_the_sign_out', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => false });
+    await manager.start();
+
+    connection.serverAborts();
+    await flush();
+
+    expect(manager.status).toBe('idle');
+  });
+
+  it('stops notifying a listener that unsubscribed', async () => {
+    const connection = new FakeConnection();
+    const manager = createHubManager({ createConnection: () => connection, verifySession: async () => true });
+    const listener = vi.fn();
+    const off = manager.onStatusChange(listener);
+    off();
+
+    await manager.start();
+
+    expect(listener).not.toHaveBeenCalled();
+  });
+});
+
 describe('hub manager', () => {
   it('starts one connection and stops it', async () => {
     const connection = new FakeConnection();

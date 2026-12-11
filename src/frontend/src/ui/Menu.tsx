@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import styles from './ui.module.css';
 
 export interface MenuAction {
@@ -17,13 +17,42 @@ interface MenuProps {
   label: string;
 }
 
+/** The visible band of the page for an element: the window, narrowed by every scrolling or clipping ancestor. */
+function visibleBand(element: HTMLElement): { top: number; bottom: number } {
+  let top = 0;
+  let bottom = window.innerHeight;
+  for (let node = element.parentElement; node; node = node.parentElement) {
+    if (getComputedStyle(node).overflowY === 'visible') continue;
+    const rect = node.getBoundingClientRect();
+    top = Math.max(top, rect.top);
+    bottom = Math.min(bottom, rect.bottom);
+  }
+  return { top, bottom };
+}
+
 /** A menu button: Enter/Space/ArrowDown opens it, arrows move, Esc or an outside click closes it. */
 export function Menu({ trigger, triggerClassName, header, actions, label }: MenuProps) {
   const [open, setOpen] = useState(false);
+  const [flipUp, setFlipUp] = useState(false);
   const menuId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  // Open downward by default; open upward when the list would be cut off below and there is more room above.
+  // Measured before paint, so the menu never flashes in the wrong place.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const trigger = triggerRef.current;
+    if (!open || !menu || !trigger) return;
+    const band = visibleBand(trigger);
+    const anchor = trigger.getBoundingClientRect();
+    const need = menu.getBoundingClientRect().height;
+    const below = band.bottom - anchor.bottom;
+    const above = anchor.top - band.top;
+    setFlipUp(need > below && above > below);
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -38,6 +67,7 @@ export function Menu({ trigger, triggerClassName, header, actions, label }: Menu
 
   function close(returnFocus: boolean) {
     setOpen(false);
+    setFlipUp(false);
     if (returnFocus) triggerRef.current?.focus();
   }
 
@@ -79,7 +109,14 @@ export function Menu({ trigger, triggerClassName, header, actions, label }: Menu
         {trigger}
       </button>
       {open ? (
-        <div id={menuId} role="menu" aria-label={label} className={styles.menu} onKeyDown={onMenuKeyDown}>
+        <div
+          ref={menuRef}
+          id={menuId}
+          role="menu"
+          aria-label={label}
+          className={`${styles.menu} ${flipUp ? styles.menuUp : ''}`}
+          onKeyDown={onMenuKeyDown}
+        >
           {header ? (
             <>
               <div className={styles.menuHeader}>{header}</div>

@@ -4,6 +4,7 @@ import { describeError } from '../../../api/errors';
 import { useAutoRefresh } from '../../../data/useAutoRefresh';
 import { useLoad } from '../../../data/useLoad';
 import { Button } from '../../../ui/Button';
+import { LoadFailure } from '../../../ui/LoadFailure';
 import { Notice } from '../../../ui/Notice';
 import { Truncate } from '../../../ui/Truncate';
 import layout from '../../../ui/layout.module.css';
@@ -34,7 +35,7 @@ export function AdminsTab({ room, myId, onChanged }: TabProps) {
   }
 
   if (state.status === 'loading') return <p className={layout.muted}>Loading admins…</p>;
-  if (state.status === 'error') return <Notice tone="error">{describeError(state.error)}</Notice>;
+  if (state.status === 'error') return <LoadFailure error={state.error} onRetry={reload} onAccessLost={onChanged} />;
   const admins = state.data.filter((m) => m.role === 'Owner' || m.role === 'Admin');
 
   return (
@@ -43,7 +44,7 @@ export function AdminsTab({ room, myId, onChanged }: TabProps) {
       <p>
         Current admins: <strong>{admins.map((a) => a.username).join(', ')}</strong>
       </p>
-      <ul className={layout.messages} style={{ padding: 0 }}>
+      <ul className={layout.plainList}>
         {admins.map((admin) => (
           <li key={admin.userId} className={layout.toolbar}>
             <span className={layout.grow}>

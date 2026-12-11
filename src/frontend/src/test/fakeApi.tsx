@@ -14,7 +14,7 @@ import { AppRoutes } from '../app/App';
 import { AuthProvider } from '../auth/AuthProvider';
 import { AppData } from '../shell/AppData';
 import { RealtimeContext } from '../realtime/RealtimeProvider';
-import type { HubEventHandler, HubEventName, HubManager } from '../realtime/hubClient';
+import type { HubEventHandler, HubEventName, HubManager, HubStatus } from '../realtime/hubClient';
 import type { AttachmentDto, HubEventPayloads, MessageDto } from '../realtime/events';
 
 export const alice: CurrentUser = { userId: 'u-alice', username: 'alice', email: 'alice@example.com' };
@@ -219,6 +219,8 @@ export function userBan(userId: string, username: string): BanView {
 export interface FakeHub extends HubManager {
   emit<K extends HubEventName>(event: K, payload: HubEventPayloads[K]): void;
   reconnect(): void;
+  /** Moves the fake connection to `status` and notifies listeners (the connection banner reads it). */
+  setStatus(status: HubStatus): void;
   joinConversation: Mock<HubManager['joinConversation']>;
   leaveConversation: Mock<HubManager['leaveConversation']>;
 }
@@ -226,6 +228,8 @@ export interface FakeHub extends HubManager {
 export function createFakeHub(): FakeHub {
   const handlers = new Map<string, Set<(payload: never) => void>>();
   const connected = new Set<() => void>();
+  const statusListeners = new Set<() => void>();
+  let status: HubStatus = 'connected';
   return {
     start: vi.fn(async () => undefined),
     stop: vi.fn(async () => undefined),
@@ -246,6 +250,19 @@ export function createFakeHub(): FakeHub {
     joinConversation: vi.fn<HubManager['joinConversation']>(),
     leaveConversation: vi.fn<HubManager['leaveConversation']>(),
     connection: null,
+    get status() {
+      return status;
+    },
+    onStatusChange(listener) {
+      statusListeners.add(listener);
+      return () => {
+        statusListeners.delete(listener);
+      };
+    },
+    setStatus(next) {
+      status = next;
+      for (const listener of [...statusListeners]) listener();
+    },
     emit(event, payload) {
       for (const handler of [...(handlers.get(event) ?? [])]) handler(payload as never);
     },

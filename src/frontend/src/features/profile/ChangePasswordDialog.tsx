@@ -6,6 +6,7 @@ import { IdentityErrors } from '../../api/identity';
 import { Limits } from '../../limits';
 import { Button } from '../../ui/Button';
 import { Modal } from '../../ui/Modal';
+import layout from '../../ui/layout.module.css';
 import { Notice } from '../../ui/Notice';
 import { TextField } from '../../ui/TextField';
 import {
@@ -99,7 +100,7 @@ export function ChangePasswordDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <form id="change-password-form" onSubmit={onSubmit} noValidate style={{ display: 'contents' }}>
+      <form id="change-password-form" onSubmit={onSubmit} noValidate className={layout.contents}>
         {formError ? <Notice tone="error">{formError}</Notice> : null}
         <TextField
           label="Current password"

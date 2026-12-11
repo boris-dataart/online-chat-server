@@ -7,6 +7,7 @@ import { Limits } from '../../limits';
 import { MainPane } from '../../shell/PageHeader';
 import { Button } from '../../ui/Button';
 import { ConfirmDialog } from '../../ui/ConfirmDialog';
+import { ListStatus } from '../../ui/ListStatus';
 import { Notice } from '../../ui/Notice';
 import { TextArea } from '../../ui/TextArea';
 import { TextField } from '../../ui/TextField';
@@ -29,7 +30,10 @@ type Status = { tone: 'success' | 'error'; text: string } | null;
  */
 export function ContactsPage() {
   const { social } = useApi();
-  const { friends, incoming, outgoing, bans, refresh } = useContacts();
+  const contacts = useContacts();
+  const { friends, incoming, outgoing, bans, refresh } = contacts;
+  /** An empty list means "none" only after a load succeeded; before that the page-level status speaks. */
+  const none = (text: string) => (contacts.loaded ? <p className={layout.muted}>{text}</p> : null);
   const statusOf = useWatchedPresence('contacts-page', friends.map((f) => f.userId));
   const [username, setUsername] = useState('');
   const [message, setMessage] = useState('');
@@ -82,6 +86,7 @@ export function ContactsPage() {
     <MainPane title="Contacts" description="Add people by username, answer requests and manage who can contact you.">
       <div className={layout.page}>
         {status ? <Notice tone={status.tone}>{status.text}</Notice> : null}
+        <ListStatus store={contacts} empty={null} />
 
         <section className={layout.section} aria-labelledby="add-title">
           <h2 id="add-title" className={layout.sectionTitle}>
@@ -115,7 +120,7 @@ export function ContactsPage() {
           <h2 id="incoming-title" className={layout.sectionTitle}>
             Incoming requests
           </h2>
-          {incoming.length === 0 ? <p className={layout.muted}>No incoming requests.</p> : null}
+          {incoming.length === 0 ? none('No incoming requests.') : null}
           {incoming.length > 0 ? (
             <RequestTable
               requests={incoming}
@@ -125,7 +130,6 @@ export function ContactsPage() {
                 <>
                   <Button
                     size="small"
-                    variant="primary"
                     disabled={busyId !== null}
                     aria-label={`Accept request from ${r.fromUsername}`}
                     onClick={() => void act(r.id, () => social.acceptFriendRequest(r.id), `You are now friends with ${r.fromUsername}.`)}
@@ -150,7 +154,7 @@ export function ContactsPage() {
           <h2 id="outgoing-title" className={layout.sectionTitle}>
             Sent requests
           </h2>
-          {outgoing.length === 0 ? <p className={layout.muted}>No requests waiting for an answer.</p> : null}
+          {outgoing.length === 0 ? none('No requests waiting for an answer.') : null}
           {outgoing.length > 0 ? (
             <RequestTable
               requests={outgoing}
@@ -174,7 +178,7 @@ export function ContactsPage() {
           <h2 id="friends-title" className={layout.sectionTitle}>
             Friends
           </h2>
-          {friends.length === 0 ? <p className={layout.muted}>You have no friends yet.</p> : null}
+          {friends.length === 0 ? none('You have no friends yet.') : null}
           {friends.length > 0 ? (
             <div className={layout.tableWrap}>
               <table className={layout.table}>
@@ -224,7 +228,7 @@ export function ContactsPage() {
             Blocked users
           </h2>
           <p className={layout.muted}>Unblocking lets someone contact you again, but it does not restore the friendship.</p>
-          {bans.length === 0 ? <p className={layout.muted}>You have not blocked anyone.</p> : null}
+          {bans.length === 0 ? none('You have not blocked anyone.') : null}
           {bans.length > 0 ? <BlockedTable bans={bans} busy={busyId !== null} onUnblock={(ban) => void act(ban.userId, () => social.unban(ban.userId), `${ban.username} is unblocked.`)} /> : null}
         </section>
       </div>

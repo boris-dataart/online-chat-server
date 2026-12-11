@@ -1,5 +1,6 @@
 import { Navigate, Outlet, useLocation } from 'react-router';
 import { Button } from '../ui/Button';
+import layout from '../ui/layout.module.css';
 import styles from '../ui/ui.module.css';
 import { useAuth } from './useAuth';
 
@@ -20,7 +21,7 @@ function Unavailable() {
   return (
     <div className={styles.loading} role="alert">
       <p>The chat server could not be reached.</p>
-      <p style={{ marginTop: 'var(--space-3)' }}>
+      <p className={layout.stackTop}>
         <Button variant="secondary" onClick={() => void refresh()}>
           Try again
         </Button>

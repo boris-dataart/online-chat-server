@@ -1,4 +1,5 @@
 import type { ReactNode, Ref } from 'react';
+import { InfoDrawerToggle } from './InfoDrawer';
 import styles from './shell.module.css';
 
 interface PageHeaderProps {
@@ -17,8 +18,13 @@ export function PageHeader({ title, description, titleAddon }: PageHeaderProps) 
           {title}
         </h1>
         {titleAddon}
+        <InfoDrawerToggle />
       </div>
-      {description ? <p className={`${styles.pageDescription} prose-wrap`}>{description}</p> : null}
+      {description ? (
+        <p className={`${styles.pageDescription} prose-wrap`} title={description}>
+          {description}
+        </p>
+      ) : null}
     </header>
   );
 }

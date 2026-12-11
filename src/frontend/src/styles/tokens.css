@@ -32,6 +32,10 @@
   --danger-subtle: #fbeceb;
   --success: #2e6b31;
   --success-subtle: #e8f3e8;
+  /* Notice outlines: the subtle fills above need a matching, slightly stronger edge. */
+  --accent-border: #c3d3ea;
+  --success-border: #bcd8bd;
+  --danger-border: #efc4c1;
   --focus-ring: 0 0 0 2px var(--surface-panel), 0 0 0 4px var(--accent);
 
   /* Presence: always paired with a glyph and a text label, never colour alone. */
@@ -48,11 +52,13 @@
   --text-lg: 16px;
   --text-xl: 18px;
   --leading: 1.45;
+  --tracking-caps: 0.06em;
   --weight-regular: 400;
   --weight-medium: 500;
   --weight-bold: 600;
 
-  /* Spacing: 4px scale */
+  /* Spacing: 4px scale, plus a 2px hairline gap for tight rows */
+  --space-0: 2px;
   --space-1: 4px;
   --space-2: 8px;
   --space-3: 12px;
@@ -70,4 +76,10 @@
   --sidebar-rail-width: 40px;
   --info-width: 240px;
   --control-height: 32px;
+  --control-height-sm: 28px;
+  /* Sidebar tree: caret column width, and the indent that lines items up under their group title. */
+  --caret-width: 12px;
+  --tree-indent: 16px;
+  /* Horizontal gutter shared by the page header, the timeline and the composer. */
+  --gutter: var(--space-4);
 }

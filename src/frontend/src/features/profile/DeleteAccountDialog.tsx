@@ -6,6 +6,7 @@ import { IdentityErrors } from '../../api/identity';
 import { useAuth } from '../../auth/useAuth';
 import { Button } from '../../ui/Button';
 import { Checkbox } from '../../ui/Checkbox';
+import layout from '../../ui/layout.module.css';
 import { Modal } from '../../ui/Modal';
 import { Notice } from '../../ui/Notice';
 import { TextField } from '../../ui/TextField';
@@ -65,11 +66,11 @@ export function DeleteAccountDialog({ onClose }: { onClose: () => void }) {
         </>
       }
     >
-      <form id="delete-account-form" onSubmit={onSubmit} noValidate style={{ display: 'contents' }}>
+      <form id="delete-account-form" onSubmit={onSubmit} noValidate className={layout.contents}>
         <Notice tone="error">This cannot be undone.</Notice>
         <div>
           <p>Deleting your account:</p>
-          <ul style={{ margin: 'var(--space-2) 0 0', paddingLeft: 'var(--space-5)' }}>
+          <ul className={layout.bullets}>
             <li>
               permanently deletes <strong>every room you own</strong>, with all of its messages, files and images;
             </li>

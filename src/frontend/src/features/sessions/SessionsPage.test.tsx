@@ -82,4 +82,30 @@ describe('Sessions', () => {
     await openSessions();
     expect(screen.getByText('Chrome on Windows')).toHaveAttribute('title', expect.stringContaining('Chrome/140'));
   });
+  it('says_so_when_this_is_the_only_session', async () => {
+    await openSessions([current]);
+
+    expect(screen.getByText(/This is your only session/)).toBeInTheDocument();
+  });
+
+  it('does_not_say_it_when_another_browser_is_signed_in', async () => {
+    await openSessions();
+
+    expect(screen.queryByText(/This is your only session/)).not.toBeInTheDocument();
+  });
+
+  it('a_failed_load_shows_the_reason_and_Try_again_loads_the_list', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(alice);
+    api.identity.sessions.mockRejectedValueOnce(new ApiError(503));
+    api.identity.sessions.mockResolvedValue([current, other]);
+    renderApp(api, '/sessions');
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByRole('table')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
 });

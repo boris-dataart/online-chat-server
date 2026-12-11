@@ -5,6 +5,7 @@ import { describeError } from '../../api/errors';
 import type { InvitationView } from '../../api/rooms';
 import { MainPane } from '../../shell/PageHeader';
 import { Button } from '../../ui/Button';
+import { ListStatus } from '../../ui/ListStatus';
 import { Notice } from '../../ui/Notice';
 import { Truncate } from '../../ui/Truncate';
 import layout from '../../ui/layout.module.css';
@@ -21,7 +22,8 @@ export function formatDateTime(iso: string): string {
 /** My private rooms and the invitations waiting for an answer (spec §2.4.4, §2.4.9, INV-67). */
 export function PrivateRoomsPage() {
   const { rooms: roomsApi } = useApi();
-  const { rooms, invitations, refresh } = useRooms();
+  const roomsStore = useRooms();
+  const { rooms, invitations, refresh } = roomsStore;
   const { join, busyId, error: joinError } = useJoinRoom();
   const [declineError, setDeclineError] = useState<string>();
   const [declining, setDeclining] = useState<string | null>(null);
@@ -45,13 +47,14 @@ export function PrivateRoomsPage() {
   return (
     <MainPane title="Private rooms" description="Private rooms are not listed in the catalog. You join them by invitation.">
       <div className={layout.page}>
+        <ListStatus store={roomsStore} empty={null} />
         <section className={layout.section} aria-labelledby="invitations-title">
           <h2 id="invitations-title" className={layout.sectionTitle}>
             Invitations
           </h2>
           {joinError ? <Notice tone="error">{joinError}</Notice> : null}
           {declineError ? <Notice tone="error">{declineError}</Notice> : null}
-          {invitations.length === 0 ? <p className={layout.muted}>No pending invitations.</p> : null}
+          {invitations.length === 0 && roomsStore.loaded ? <p className={layout.muted}>No pending invitations.</p> : null}
           {invitations.length > 0 ? (
             <div className={layout.tableWrap}>
               <table className={layout.table}>
@@ -79,7 +82,6 @@ export function PrivateRoomsPage() {
                         <div className={layout.actions}>
                           <Button
                             size="small"
-                            variant="primary"
                             disabled={busyId !== null || declining !== null}
                             aria-label={`Accept invitation to ${invitation.roomName}`}
                             onClick={() => void join(invitation.roomId)}
@@ -107,7 +109,7 @@ export function PrivateRoomsPage() {
           <h2 id="my-private-title" className={layout.sectionTitle}>
             My private rooms
           </h2>
-          {privateRooms.length === 0 ? <p className={layout.muted}>You are not in any private room.</p> : null}
+          {privateRooms.length === 0 && roomsStore.loaded ? <p className={layout.muted}>You are not in any private room.</p> : null}
           {privateRooms.length > 0 ? (
             <div className={layout.tableWrap}>
               <table className={layout.table}>

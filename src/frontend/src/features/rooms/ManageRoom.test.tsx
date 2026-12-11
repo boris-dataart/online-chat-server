@@ -119,6 +119,50 @@ describe('Manage Room: tab visibility and permissions', () => {
   });
 });
 
+describe('Manage Room: failing tab loads', () => {
+  it('INV68_a_403_loading_a_tab_after_losing_admin_closes_the_dialog_at_once', async () => {
+    const user = userEvent.setup();
+    const api = setup('Admin');
+    const dialog = await openManage(user, api);
+    await waitFor(() => rowOf(dialog, 'bob'));
+    // The role was taken away since the room was last read: the tab's request is refused.
+    api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'core-team', visibility: 'Private', myRole: 'Member' }));
+    api.rooms.bans.mockRejectedValue(new ApiError(403));
+
+    await user.click(within(dialog).getByRole('tab', { name: 'Banned users' }));
+
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: /Manage Room/ })).not.toBeInTheDocument());
+  });
+
+  it('a_failed_tab_load_shows_why_with_Try_again_and_the_tab_fills_in_after_it', async () => {
+    const user = userEvent.setup();
+    const api = setup('Owner');
+    api.rooms.bans.mockRejectedValueOnce(new ApiError(503));
+    const dialog = await openManage(user, api);
+
+    await user.click(within(dialog).getByRole('tab', { name: 'Banned users' }));
+    expect(await within(dialog).findByRole('alert')).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Try again' }));
+
+    expect(await within(dialog).findByText('Nobody is banned from this room.')).toBeInTheDocument();
+    expect(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('a_503_does_not_close_the_dialog_or_reread_the_room_as_if_access_were_lost', async () => {
+    const user = userEvent.setup();
+    const api = setup('Owner');
+    api.rooms.bans.mockRejectedValue(new ApiError(503));
+    const dialog = await openManage(user, api);
+    const roomReads = api.rooms.get.mock.calls.length;
+
+    await user.click(within(dialog).getByRole('tab', { name: 'Banned users' }));
+    await within(dialog).findByRole('alert');
+
+    expect(screen.getByRole('dialog', { name: /Manage Room/ })).toBeInTheDocument();
+    expect(api.rooms.get.mock.calls.length).toBe(roomReads);
+  });
+});
+
 describe('Manage Room: Members, Admins and Banned users', () => {
   it('INV65_remove_and_ban_confirms_first', async () => {
     const user = userEvent.setup();

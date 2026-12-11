@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useSyncExternalStore, type ReactNode } from 'react';
 import { useAuth } from '../auth/useAuth';
 import { createActivityThrottle, watchUserActivity } from './activity';
 import {
@@ -8,6 +8,7 @@ import {
   type HubEventHandler,
   type HubEventName,
   type HubManager,
+  type HubStatus,
 } from './hubClient';
 
 export const RealtimeContext = createContext<HubManager | null>(null);
@@ -15,6 +16,17 @@ export const RealtimeContext = createContext<HubManager | null>(null);
 /** The tab's hub manager while signed in; null otherwise. */
 export function useRealtime(): HubManager | null {
   return useContext(RealtimeContext);
+}
+
+/** The hub connection's state; `idle` when signed out. Re-renders on every change. */
+export function useHubStatus(): HubStatus {
+  const manager = useRealtime();
+  const subscribe = useCallback((onChange: () => void) => (manager ? manager.onStatusChange(onChange) : () => {}), [manager]);
+  return useSyncExternalStore(
+    subscribe,
+    () => manager?.status ?? 'idle',
+    () => 'idle',
+  );
 }
 
 /** Runs `handler` for every `event` push while mounted. The latest handler is always the one called. */

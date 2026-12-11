@@ -4,7 +4,10 @@ import { describeError } from '../api/errors';
 import { useAuth, useCurrentUser } from '../auth/useAuth';
 import { ChangePasswordDialog } from '../features/profile/ChangePasswordDialog';
 import { DeleteAccountDialog } from '../features/profile/DeleteAccountDialog';
+import { Button } from '../ui/Button';
 import { Menu } from '../ui/Menu';
+import { Modal } from '../ui/Modal';
+import { Notice } from '../ui/Notice';
 import { Truncate } from '../ui/Truncate';
 import styles from './shell.module.css';
 
@@ -23,6 +26,7 @@ const sections = [
   { label: 'Public Rooms', to: '/rooms' },
   { label: 'Private Rooms', to: '/rooms/private' },
   { label: 'Contacts', to: '/contacts' },
+  { label: 'Sessions', to: '/sessions' },
 ] as const;
 
 type Dialog = 'changePassword' | 'deleteAccount' | null;
@@ -34,6 +38,7 @@ export function TopBar() {
   const navigate = useNavigate();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [signOutError, setSignOutError] = useState<string | null>(null);
 
   async function onSignOut() {
     setSigningOut(true);
@@ -42,7 +47,7 @@ export function TopBar() {
       navigate('/sign-in', { replace: true });
     } catch (error) {
       setSigningOut(false);
-      window.alert(describeError(error));
+      setSignOutError(describeError(error));
     }
   }
 
@@ -51,14 +56,20 @@ export function TopBar() {
       <Logo />
       <nav className={styles.nav} aria-label="Main">
         {sections.map(({ label, to }) => (
-          <NavLink key={to} to={to} end className={styles.navItem}>
+          <NavLink key={to} to={to} end={to !== '/sessions'} className={styles.navItem}>
             {label}
           </NavLink>
         ))}
-        <NavLink to="/sessions" className={styles.navItem}>
-          Sessions
-        </NavLink>
       </nav>
+      {/* Below 720px the links above do not fit; CSS swaps them for this menu. */}
+      <div className={styles.navMore}>
+        <Menu
+          label="Sections"
+          triggerClassName={styles.navItem}
+          trigger={<>Menu ▾</>}
+          actions={sections.map(({ label, to }) => ({ label, onSelect: () => navigate(to) }))}
+        />
+      </div>
       <div className={styles.spacer} />
       <div className={styles.topbarEnd}>
         <Menu
@@ -82,6 +93,15 @@ export function TopBar() {
       </div>
       {dialog === 'changePassword' ? <ChangePasswordDialog onClose={() => setDialog(null)} /> : null}
       {dialog === 'deleteAccount' ? <DeleteAccountDialog onClose={() => setDialog(null)} /> : null}
+      {signOutError ? (
+        <Modal
+          title="Could not sign out"
+          onClose={() => setSignOutError(null)}
+          footer={<Button onClick={() => setSignOutError(null)}>Close</Button>}
+        >
+          <Notice tone="error">{signOutError}</Notice>
+        </Modal>
+      ) : null}
     </header>
   );
 }

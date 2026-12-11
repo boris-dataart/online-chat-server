@@ -9,16 +9,22 @@ import { useRooms } from '../features/rooms/RoomsProvider';
 import { UnreadBadge } from '../features/unread/UnreadBadge';
 import { useUnread } from '../features/unread/UnreadProvider';
 import { Button } from '../ui/Button';
+import { ListStatus } from '../ui/ListStatus';
 import styles from './shell.module.css';
 
 const CollapsedKey = 'chat.sidebar.collapsed';
 
+/** Below this width the chat needs the room, so a user who never chose starts with the rail (keep in step with shell.module.css). */
+const PhoneQuery = '(max-width: 720px)';
+
 function readCollapsed(): boolean {
   try {
-    return window.localStorage.getItem(CollapsedKey) === '1';
+    const stored = window.localStorage.getItem(CollapsedKey);
+    if (stored !== null) return stored === '1';
   } catch {
-    return false;
+    // Storage can be unavailable (private mode): fall through to the width-based default.
   }
+  return typeof window.matchMedia === 'function' && window.matchMedia(PhoneQuery).matches;
 }
 
 function writeCollapsed(value: boolean) {
@@ -32,7 +38,8 @@ function writeCollapsed(value: boolean) {
 interface GroupProps {
   title: string;
   count: number;
-  empty: string;
+  /** Shown when the group has no items: a ListStatus, so a load in progress or failed is not read as "none". */
+  empty: ReactNode;
   /** While a room is open the room lists compact (spec §4.1.1). */
   compact?: boolean;
   /** Rendered even when the group is folded, so the open room stays visible. */
@@ -69,7 +76,7 @@ function Group({ title, count, empty, compact = false, pinned, children }: Group
         </span>
       </button>
       <div id={listId} hidden={!open}>
-        {count === 0 ? <p className={styles.groupEmpty}>{empty}</p> : children}
+        {count === 0 ? empty : children}
       </div>
       {open ? null : pinned}
     </div>
@@ -104,8 +111,10 @@ export function Sidebar() {
   const [query, setQuery] = useState('');
   const [creating, setCreating] = useState(false);
   const contentId = useId();
-  const { rooms, invitations } = useRooms();
-  const { friends, incoming } = useContacts();
+  const roomsStore = useRooms();
+  const contactsStore = useContacts();
+  const { rooms, invitations } = roomsStore;
+  const { friends, incoming } = contactsStore;
   const unread = useUnread();
   const roomMatch = useMatch('/rooms/:roomId');
   const directMatch = useMatch('/direct/:userId');
@@ -160,7 +169,7 @@ export function Sidebar() {
         <Group
           title="Public Rooms"
           count={publicRooms.length}
-          empty={needle ? 'No matching rooms.' : 'No public rooms joined yet.'}
+          empty={<ListStatus store={roomsStore} className={styles.groupEmpty} empty={needle ? 'No matching rooms.' : 'No public rooms joined yet.'} />}
           compact={compact}
           pinned={pinned(publicRooms)}
         >
@@ -173,7 +182,7 @@ export function Sidebar() {
         <Group
           title="Private Rooms"
           count={privateRooms.length}
-          empty={needle ? 'No matching rooms.' : 'No private rooms yet.'}
+          empty={<ListStatus store={roomsStore} className={styles.groupEmpty} empty={needle ? 'No matching rooms.' : 'No private rooms yet.'} />}
           compact={compact}
           pinned={pinned(privateRooms)}
         >
@@ -189,7 +198,11 @@ export function Sidebar() {
           </NavLink>
         ) : null}
         <h2 className={styles.sectionTitle}>Contacts</h2>
-        <Group title="Friends" count={visibleFriends.length} empty={needle ? 'No matching contacts.' : 'No contacts yet.'}>
+        <Group
+          title="Friends"
+          count={visibleFriends.length}
+          empty={<ListStatus store={contactsStore} className={styles.groupEmpty} empty={needle ? 'No matching contacts.' : 'No contacts yet.'} />}
+        >
           <ul className={styles.items}>
             {visibleFriends.map((friend) => (
               <li key={friend.userId}>
