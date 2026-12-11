@@ -10,8 +10,10 @@ internal static class UploadBudget
     public const long MinChargeBytes = 4096;
 
     /// <summary>
-    /// What a request's body holds besides the file, at most: multipart boundaries and part headers (the file name, up to
-    /// 255 characters, percent-encoded) and the comment part (up to 1 024 characters, at most 3 UTF-8 bytes each).
+    /// What a request's body holds besides the file, for the requests the web client and common HTTP libraries send: an
+    /// optional comment part (up to 1 024 characters, at most 3 UTF-8 bytes each) and one file part whose name is within
+    /// 255 characters, with boundaries and part headers. A client that adds other parts or longer headers may be refused
+    /// up to those extra bytes early; the exact check after the body is stored decides every other case.
     /// </summary>
     public const long MultipartAllowanceBytes = 8 * 1024;
 
