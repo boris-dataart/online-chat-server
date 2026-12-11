@@ -21,6 +21,12 @@ public sealed record ConflictError(string Code, string Message);
 /// <summary>Request entity exceeds a configured limit, e.g. 3 KB text / 3 MB image / 20 MB file (HTTP 413).</summary>
 public sealed record TooLargeError(string Code, string Message, long LimitBytes);
 
+/// <summary>
+/// Caller exceeded a request-rate limit (HTTP 429). <paramref name="RetryAfterSeconds"/> is whole seconds, at least 1,
+/// sent as the <c>Retry-After</c> header and as <c>retryAfterSeconds</c> in the problem body.
+/// </summary>
+public sealed record RateLimitedError(string Code, string Message, int RetryAfterSeconds);
+
 /// <summary>Unexpected failure that was nevertheless captured as a value (HTTP 500).</summary>
 public sealed record UnexpectedError(string Code, string Message);
 
@@ -35,6 +41,7 @@ public union Error(
     NotFoundError,
     ConflictError,
     TooLargeError,
+    RateLimitedError,
     UnexpectedError)
 {
     public string Code => this switch
@@ -45,6 +52,7 @@ public union Error(
         NotFoundError e => e.Code,
         ConflictError e => e.Code,
         TooLargeError e => e.Code,
+        RateLimitedError e => e.Code,
         UnexpectedError e => e.Code,
     };
 
@@ -56,6 +64,7 @@ public union Error(
         NotFoundError e => e.Message,
         ConflictError e => e.Message,
         TooLargeError e => e.Message,
+        RateLimitedError e => e.Message,
         UnexpectedError e => e.Message,
     };
 }

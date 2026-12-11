@@ -16,7 +16,7 @@ partial class RoomsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211080010_AddIntegrationEventStore";
+    public override string LastMigrationId => "20261211170949_AddRetentionIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -203,6 +203,9 @@ partial class RoomsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("EventId", "Handler")
                     .HasName("pk_inbox_messages");
 
+                b.HasIndex("ProcessedAt")
+                    .HasDatabaseName("ix_inbox_messages_processed_at");
+
                 b.ToTable("inbox_messages", "rooms");
             });
 
@@ -273,6 +276,10 @@ partial class RoomsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("NextAttemptAt")
                     .HasDatabaseName("ix_outbox_messages_next_attempt_at")
                     .HasFilter("processed_at IS NULL AND dead_at IS NULL");
+
+                b.HasIndex("ProcessedAt")
+                    .HasDatabaseName("ix_outbox_messages_processed_at")
+                    .HasFilter("processed_at IS NOT NULL");
 
                 b.HasIndex("Seq")
                     .IsUnique()

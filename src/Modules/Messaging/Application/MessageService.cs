@@ -3,6 +3,7 @@ using ChatServer.Modules.Messaging.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Events;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using Microsoft.EntityFrameworkCore;
@@ -22,6 +23,7 @@ internal sealed partial class MessageService(
     IDirectChatPolicy directChats,
     IUserDirectory users,
     IAttachmentCatalog attachments,
+    ModuleOutbox<MessagingDbContext> outbox,
     IIntegrationEventPublisher events,
     IRealtimeNotifier notifier,
     TimeProvider clock,
@@ -130,13 +132,6 @@ internal sealed partial class MessageService(
                 "too_many_attachments", $"At most {Limits.MaxAttachmentsPerMessage} attachments per message."));
         }
 
-        var bound = ids.Count == 0 ? [] : await attachments.GetUnboundAsync(conversationId, me, ids, ct);
-        if (bound.Count != ids.Count)
-        {
-            return Result.Fail<MessageDto>(new ValidationError(
-                "attachment_invalid", "An attachment is unknown, not yours, from another conversation, or already sent."));
-        }
-
         var validated = MessageText.Validate(text, hasAttachments: ids.Count > 0);
         if (validated is Fail invalid)
         {
@@ -155,6 +150,31 @@ internal sealed partial class MessageService(
                 "reply_target_invalid", "A reply must reference a message in the same conversation."));
         }
 
+        // Claim first (ADR-0024): the drafts are held for this send before the message exists, so two sends cannot both win a file
+        // and a crash after this point leaves an expiring claim, never a message that lost its file.
+        var claimToken = Guid.CreateVersion7();
+        IReadOnlyList<AttachmentInfo> claimed = [];
+        if (ids.Count > 0)
+        {
+            try
+            {
+                claimed = await attachments.ClaimAsync(conversationId, me, ids, claimToken, ct);
+            }
+            catch (Exception)
+            {
+                // A disconnect or a fault between the claim's UPDATE and its answer: no message exists yet, so free the drafts at once.
+                await ReleaseClaimAsync(claimToken);
+                throw;
+            }
+
+            if (claimed.Count != ids.Count)
+            {
+                await ReleaseClaimAsync(claimToken);
+                return Result.Fail<MessageDto>(new ValidationError(
+                    "attachment_invalid", "An attachment is unknown, not yours, from another conversation, or already sent."));
+            }
+        }
+
         var message = new Message
         {
             ConversationId = conversationId.Value,
@@ -163,41 +183,62 @@ internal sealed partial class MessageService(
             ReplyToId = replyToId,
             CreatedAt = clock.GetUtcNow(),
         };
-        db.Messages.Add(message);
+        var commitStarted = false;
         try
         {
-            await db.SaveChangesAsync(ct); // INV-83: persisted before anything is pushed.
+            if (ids.Count == 0)
+            {
+                db.Messages.Add(message);
+                await db.SaveChangesAsync(ct); // INV-83: persisted before anything is pushed.
+            }
+            else
+            {
+                // The message and the event that binds its files commit together (INV-95): a crash after the commit cannot lose the binding.
+                await using var tx = await db.Database.BeginTransactionAsync(ct);
+                db.Messages.Add(message);
+                await db.SaveChangesAsync(ct);
+                await outbox.EnqueueAsync(new MessageAttachmentsClaimed(conversationId, new MessageId(message.Id), me, claimToken, ids), ct);
+                commitStarted = true; // from here the outcome is unknown, so a failure must not release the claim
+                // A bounded token of its own, not the request's: a client disconnect at this moment must not abandon the commit
+                // and leave its outcome in doubt (the drafts would stay claimed with no message).
+                using var commitScope = PostCommitScope();
+                await tx.CommitAsync(commitScope.Token);
+            }
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
         {
-            // The reply target was deleted between the check and the insert.
+            // The reply target was deleted between the check and the insert; nothing was committed, so the drafts go free at once.
             db.ChangeTracker.Clear();
+            await ReleaseClaimAsync(claimToken);
             return Result.Fail<MessageDto>(new ValidationError(
                 "reply_target_invalid", "A reply must reference a message in the same conversation."));
         }
+        catch (Exception) when (ids.Count > 0 && !commitStarted)
+        {
+            // The transaction rolled back (or never started): nothing is committed, so the drafts are free at once.
+            await ReleaseClaimAsync(claimToken);
+            throw;
+        }
 
-        var known = bound.Count == 0
+        var known = claimed.Count == 0
             ? null
-            : new Dictionary<long, IReadOnlyList<AttachmentInfo>> { [message.Id] = bound };
-        // The message is committed: from here on the request token (client disconnect) must not abandon the
-        // attachment binding, the compensating delete or the push (INV-83, INV-03).
+            : new Dictionary<long, IReadOnlyList<AttachmentInfo>> { [message.Id] = claimed };
+        // The message is committed: from here on the request token (client disconnect) must not abandon the binding or the push (INV-83, INV-03).
         using var postCommit = PostCommitScope();
         var after = postCommit.Token;
         var dto = (await BuildAsync([message], conversationId, known, after))[0];
 
-        await BestEffortAsync(
-            () => events.PublishAsync(new MessagePosted(conversationId, new MessageId(message.Id), me, ids), after), "publish MessagePosted");
-        if (ids.Count > 0 && !await AttachmentsBoundSafelyAsync(conversationId, message.Id, ids.Count, after))
+        // Bind now so recipients can download the files as soon as they see the message. It never throws; if it cannot finish
+        // here, the background dispatcher does, and the message stays valid (ADR-0024).
+        await outbox.DispatchAsync();
+        if (ids.Count > 0)
         {
-            // A concurrent send claimed an attachment, or binding failed or could not be verified: never leave a message that lost its files.
-            using var compensation = PostCommitScope();
-            await db.Messages.Where(m => m.Id == message.Id).ExecuteDeleteAsync(compensation.Token);
-            return Result.Fail<MessageDto>(new ConflictError(
-                "attachment_conflict", "An attachment could not be attached to this message. Upload it again and retry."));
+            await AwaitBindingAsync(conversationId, message.Id, ids.Count, after);
         }
-
-        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessagePosted", dto, after), "push MessagePosted");
-        await NotifyDirectPeerAsync(conversationId, me, message.Id, after);
+        // A slow inline binding may have used up the budget above: the push gets its own, so it is never skipped for it (INV-03).
+        using var pushScope = PostCommitScope();
+        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessagePosted", dto, pushScope.Token), "push MessagePosted");
+        await NotifyDirectPeerAsync(conversationId, me, message.Id, pushScope.Token);
         return Result.Ok(dto);
     }
 
@@ -412,23 +453,39 @@ internal sealed partial class MessageService(
 
     // --- helpers -------------------------------------------------------------------------------
 
+    /// <summary>
+    /// The background dispatcher may have taken the event between the commit and the inline dispatch, which then returns at once while
+    /// the binding is still running. Wait briefly for it so the push does not outrun the files; the push goes out either way.
+    /// </summary>
+    private async Task AwaitBindingAsync(ConversationId conversationId, long messageId, int expected, CancellationToken ct)
+    {
+        var until = clock.GetTimestamp() + (long)(BindingWait.TotalSeconds * clock.TimestampFrequency);
+        await BestEffortAsync(
+            async () =>
+            {
+                while (!await AttachmentsBoundAsync(conversationId, messageId, expected, ct) && clock.GetTimestamp() < until)
+                {
+                    await Task.Delay(BindingPoll, ct);
+                }
+            },
+            "wait for the attachment binding");
+    }
+
     private async Task<bool> AttachmentsBoundAsync(ConversationId conversationId, long messageId, int expected, CancellationToken ct)
         => (await attachments.GetForMessagesAsync(conversationId, [new MessageId(messageId)], ct)).Count == expected;
 
-    /// <summary>A binding check that fails (fault or timeout) counts as "not bound", so the caller removes the message instead of leaving it empty.</summary>
-    private async Task<bool> AttachmentsBoundSafelyAsync(ConversationId conversationId, long messageId, int expected, CancellationToken ct)
+    private static readonly TimeSpan BindingWait = TimeSpan.FromSeconds(2);
+
+    private static readonly TimeSpan BindingPoll = TimeSpan.FromMilliseconds(25);
+
+    /// <summary>
+    /// Frees the drafts of a send that is known not to have committed its message. Best effort: the claim expires on its own.
+    /// It uses its own bounded token, so a client that already disconnected still frees them.
+    /// </summary>
+    private async Task ReleaseClaimAsync(Guid claimToken)
     {
-        try
-        {
-            return await AttachmentsBoundAsync(conversationId, messageId, expected, ct);
-        }
-#pragma warning disable CA1031 // Unverifiable binding is treated as unbound (INV-83).
-        catch (Exception ex)
-#pragma warning restore CA1031
-        {
-            LogSideEffectFailed(logger, ex, "verify attachment binding");
-            return false;
-        }
+        using var scope = PostCommitScope();
+        await BestEffortAsync(() => attachments.ReleaseAsync(claimToken, scope.Token), "release attachment claim");
     }
 
     private async Task<Conversation?> FindDirectAsync(Guid low, Guid high, CancellationToken ct)
@@ -577,7 +634,7 @@ internal sealed partial class MessageService(
     private static Result<T> MessageNotFound<T>()
         => Result.Fail<T>(new NotFoundError("message_not_found", "Message not found."));
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not {What} after the message was persisted")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Could not {What}; the persisted message is unaffected")]
     private static partial void LogSideEffectFailed(ILogger logger, Exception ex, string what);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Room role check failed for room {RoomId}; treating as no access")]

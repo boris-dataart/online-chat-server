@@ -18,6 +18,7 @@ public sealed class ResultHttpMappingTests
         { new NotFoundError("n", "gone"), 404 },
         { new ConflictError("c", "clash"), 409 },
         { new TooLargeError("t", "big", 3072), 413 },
+        { new RateLimitedError("r", "slow down", 7), 429 },
         { new UnexpectedError("x", "oops"), 500 },
     };
 
@@ -33,6 +34,24 @@ public sealed class ResultHttpMappingTests
         using var json = JsonDocument.Parse(body);
         Assert.Equal(expectedStatus, json.RootElement.GetProperty("status").GetInt32());
         Assert.Equal(error.Code, json.RootElement.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task INV98_rate_limited_error_sets_retry_after_header_and_body()
+    {
+        var services = new ServiceCollection().AddLogging().AddProblemDetails().BuildServiceProvider();
+        var context = new DefaultHttpContext { RequestServices = services };
+        using var stream = new MemoryStream();
+        context.Response.Body = stream;
+
+        Error error = new RateLimitedError("rate.limited", "Too many attempts.", 7);
+        await error.ToProblem().ExecuteAsync(context);
+
+        Assert.Equal(429, context.Response.StatusCode);
+        Assert.Equal("7", context.Response.Headers.RetryAfter.ToString());
+        using var json = JsonDocument.Parse(stream.ToArray());
+        Assert.Equal(7, json.RootElement.GetProperty("retryAfterSeconds").GetInt32());
+        Assert.Equal("rate.limited", json.RootElement.GetProperty("code").GetString());
     }
 
     [Fact]

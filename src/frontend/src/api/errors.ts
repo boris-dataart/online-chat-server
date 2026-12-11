@@ -13,14 +13,25 @@ export class ApiError extends Error {
   readonly code: string | undefined;
   readonly detail: string | undefined;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  /** Whole seconds until a 429 may be retried (the `Retry-After` header, else the body's `retryAfterSeconds`). */
+  readonly retryAfterSeconds: number | undefined;
 
-  constructor(status: number, options: { code?: string; detail?: string; fieldErrors?: Record<string, string> } = {}) {
+  constructor(
+    status: number,
+    options: { code?: string; detail?: string; fieldErrors?: Record<string, string>; retryAfterSeconds?: number } = {},
+  ) {
     super(options.detail ?? `Request failed with status ${status}`);
     this.name = 'ApiError';
     this.status = status;
     this.code = options.code;
     this.detail = options.detail;
     this.fieldErrors = options.fieldErrors ?? {};
+    this.retryAfterSeconds = options.retryAfterSeconds;
+  }
+
+  /** The server's per-IP limit on authentication endpoints (INV-98). */
+  get isRateLimited(): boolean {
+    return this.status === 429;
   }
 
   /** Network failure or an unreadable response: the server could not be reached. */
@@ -66,13 +77,23 @@ function readFieldErrors(errors: unknown): Record<string, string> {
 }
 
 /** Builds an ApiError from a status code and a parsed (or unparseable) response body. */
-export function toApiError(status: number, body: unknown): ApiError {
+export function toApiError(status: number, body: unknown, retryAfterHeader?: string | null): ApiError {
+  const header = readSeconds(retryAfterHeader);
   if (!isRecord(body)) {
-    return new ApiError(status);
+    return new ApiError(status, { retryAfterSeconds: header });
   }
   const code = typeof body.code === 'string' ? body.code : undefined;
   const detail = typeof body.detail === 'string' && body.detail.length > 0 ? body.detail : undefined;
-  return new ApiError(status, { code, detail, fieldErrors: readFieldErrors(body.errors) });
+  const retryAfterSeconds = header ?? readSeconds(body.retryAfterSeconds);
+  return new ApiError(status, { code, detail, fieldErrors: readFieldErrors(body.errors), retryAfterSeconds });
+}
+
+/** `Retry-After` may also be an HTTP date; the server sends delay-seconds, so anything else is ignored. */
+function readSeconds(value: unknown): number | undefined {
+  const text = typeof value === 'number' ? String(value) : typeof value === 'string' ? value.trim() : '';
+  if (!/^\d+$/.test(text)) return undefined;
+  const seconds = Number(text);
+  return Number.isSafeInteger(seconds) ? seconds : undefined;
 }
 
 export function networkError(): ApiError {
@@ -83,6 +104,10 @@ export function networkError(): ApiError {
 export function describeError(error: unknown): string {
   if (error instanceof ApiError) {
     if (error.isNetwork) return error.detail ?? 'The server could not be reached.';
+    if (error.isRateLimited) {
+      const seconds = error.retryAfterSeconds;
+      return seconds === undefined ? 'Too many attempts, try again in a moment.' : `Too many attempts, try again in ${seconds} s.`;
+    }
     if (error.status >= 500) return 'Something went wrong on the server. Please try again.';
     if (error.detail) return error.detail;
     return `The request failed (${error.status}).`;

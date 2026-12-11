@@ -12,6 +12,8 @@ export interface RequestOptions {
    * must not be reported as "the session ended".
    */
   anonymous?: boolean;
+  /** Extra request headers, for the few endpoints that require a marker header (sign-out, INV-24). */
+  headers?: Record<string, string>;
   signal?: AbortSignal;
 }
 
@@ -29,8 +31,8 @@ export function createHttpClient(fetchImpl: FetchLike): HttpClient {
   const listeners = new Set<() => void>();
 
   async function request<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const { method = 'GET', body, form, anonymous = false, signal } = options;
-    const headers: Record<string, string> = { Accept: 'application/json' };
+    const { method = 'GET', body, form, anonymous = false, headers: extraHeaders, signal } = options;
+    const headers: Record<string, string> = { Accept: 'application/json', ...extraHeaders };
     const init: RequestInit = { method, headers, credentials: 'same-origin' };
     if (signal) init.signal = signal;
     if (form !== undefined) {
@@ -53,7 +55,7 @@ export function createHttpClient(fetchImpl: FetchLike): HttpClient {
       if (response.status === 401 && !anonymous) {
         for (const listener of [...listeners]) listener();
       }
-      throw toApiError(response.status, parsed);
+      throw toApiError(response.status, parsed, response.headers.get('Retry-After'));
     }
     return parsed as T;
   }

@@ -39,9 +39,22 @@ services:
       Attachments__MaxImageBytes: ${ATTACHMENTS_MAX_IMAGE_BYTES:-3145728}
       Presence__AfkThresholdSeconds: ${PRESENCE_AFK_THRESHOLD_SECONDS:-60}
       Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
+      Outbox__RetentionHours: ${OUTBOX_RETENTION_HOURS:-168}
+      Outbox__InboxRetentionHours: ${OUTBOX_INBOX_RETENTION_HOURS:-336}
+      Sessions__ExpiryCheckIntervalMs: ${SESSIONS_EXPIRY_CHECK_INTERVAL_MS:-30000}
+      # A session that authenticates no request this long after sign-in (cookie refused by the browser) is deleted (spec 2.2.4).
+      Sessions__UnusedSessionTtlMinutes: ${SESSIONS_UNUSED_TTL_MINUTES:-10}
       # The web container proxies the browser's requests; trust X-Forwarded-For from it (and only it) so the
       # Sessions screen shows the browser's IP, not the proxy's (ADR-0016).
       ForwardedHeaders__TrustedProxy: ${FORWARDED_HEADERS_TRUSTED_PROXY:-web}
+      # Per-client-IP limits on the authentication endpoints (spec §8.1, ADR-0026). On Docker Desktop every browser arrives
+      # from one gateway address, so these budgets are shared by the whole network and the defaults are generous.
+      RateLimiting__WindowSeconds: ${RATE_LIMITING_WINDOW_SECONDS:-60}
+      RateLimiting__SignIn__PermitLimit: ${RATE_LIMITING_SIGN_IN_PERMIT_LIMIT:-300}
+      RateLimiting__Register__PermitLimit: ${RATE_LIMITING_REGISTER_PERMIT_LIMIT:-30}
+      RateLimiting__PasswordReset__PermitLimit: ${RATE_LIMITING_PASSWORD_RESET_PERMIT_LIMIT:-20}
+      RateLimiting__PasswordChange__PermitLimit: ${RATE_LIMITING_PASSWORD_CHANGE_PERMIT_LIMIT:-30}
+      RateLimiting__AccountDelete__PermitLimit: ${RATE_LIMITING_ACCOUNT_DELETE_PERMIT_LIMIT:-10}
     ports:
       - "${CHAT_HTTP_PORT:-8080}:8080"
     volumes:

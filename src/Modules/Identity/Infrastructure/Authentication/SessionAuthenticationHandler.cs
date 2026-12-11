@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Encodings.Web;
+using ChatServer.Modules.Identity.Domain;
 using ChatServer.Modules.Identity.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.EntityFrameworkCore;
@@ -35,7 +36,7 @@ internal sealed class SessionAuthenticationHandler(
         var session = await db.Sessions
             .AsNoTracking()
             .Where(s => s.TokenHash == hash && s.RevokedAt == null && s.ExpiresAt > now)
-            .Select(s => new { s.Id, s.UserId, s.LastSeenAt })
+            .Select(s => new { s.Id, s.UserId, s.CreatedAt, s.LastSeenAt })
             .SingleOrDefaultAsync(Context.RequestAborted);
 
         if (session is null)
@@ -43,13 +44,16 @@ internal sealed class SessionAuthenticationHandler(
             return AuthenticateResult.Fail("Session is invalid, revoked or expired.");
         }
 
-        if (now - session.LastSeenAt >= LastSeenGranularity)
+        // The first request of a session is always recorded: it is what tells the unused-session sweep (INV-28) that the browser
+        // really holds the cookie. After that, a coarse "last active" for the Sessions screen without a write on every request.
+        var firstUse = !Session.HasBeenUsed(session.CreatedAt, session.LastSeenAt);
+        if (firstUse || now - session.LastSeenAt >= LastSeenGranularity)
         {
-            // Coarse "last active" for the Sessions screen without a write on every request.
+            var seenAt = Session.UsedAt(session.CreatedAt, now);
             try
             {
                 await db.Sessions.Where(s => s.Id == session.Id)
-                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeenAt, now), Context.RequestAborted);
+                    .ExecuteUpdateAsync(s => s.SetProperty(x => x.LastSeenAt, seenAt), Context.RequestAborted);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

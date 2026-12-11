@@ -21,6 +21,7 @@ public static class OutboxModelBuilderExtensions
             b.Property(m => m.CompletedHandlers).HasColumnType("text[]");
             b.HasIndex(m => m.Seq).IsUnique();
             b.HasIndex(m => m.NextAttemptAt).HasFilter("processed_at IS NULL AND dead_at IS NULL");
+            b.HasIndex(m => m.ProcessedAt).HasFilter("processed_at IS NOT NULL"); // the retention sweep (ADR-0023)
         });
         return modelBuilder;
     }
@@ -33,6 +34,7 @@ public static class OutboxModelBuilderExtensions
             b.ToTable(InboxTable);
             b.HasKey(m => new { m.EventId, m.Handler });
             b.Property(m => m.Handler).HasMaxLength(200);
+            b.HasIndex(m => m.ProcessedAt); // the retention sweep (ADR-0023)
         });
         return modelBuilder;
     }

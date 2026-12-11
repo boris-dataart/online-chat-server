@@ -16,7 +16,7 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211080014_AddIntegrationEventStore";
+    public override string LastMigrationId => "20261211170959_AddRetentionIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -34,6 +34,14 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
                     .ValueGeneratedOnAdd()
                     .HasColumnType("uuid")
                     .HasColumnName("id");
+
+                b.Property<DateTimeOffset?>("ClaimExpiresAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("claim_expires_at");
+
+                b.Property<Guid?>("ClaimToken")
+                    .HasColumnType("uuid")
+                    .HasColumnName("claim_token");
 
                 b.Property<string>("Comment")
                     .HasMaxLength(1024)
@@ -85,6 +93,10 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
                 b.HasKey("Id")
                     .HasName("pk_attachments");
 
+                b.HasIndex("ClaimToken")
+                    .HasDatabaseName("ix_attachments_claim_token")
+                    .HasFilter("claim_token IS NOT NULL");
+
                 b.HasIndex("ConversationId")
                     .HasDatabaseName("ix_attachments_conversation_id");
 
@@ -118,6 +130,9 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("EventId", "Handler")
                     .HasName("pk_inbox_messages");
+
+                b.HasIndex("ProcessedAt")
+                    .HasDatabaseName("ix_inbox_messages_processed_at");
 
                 b.ToTable("inbox_messages", "attachments");
             });

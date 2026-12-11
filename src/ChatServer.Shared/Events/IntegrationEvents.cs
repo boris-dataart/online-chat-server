@@ -55,14 +55,16 @@ public sealed record UserBanned(UserId BannedBy, UserId BannedUser) : Integratio
 public sealed record FriendshipEnded(UserId A, UserId B) : IntegrationEvent, IDurableIntegrationEvent;
 
 /// <summary>
-/// Messaging: a message was persisted (INV-83). Attachments binds <paramref name="AttachmentIds"/> to it.
-/// Handlers must be idempotent (ADR-0006).
+/// Messaging: a message was committed together with the claim token of the drafts it carries (INV-83, ADR-0024).
+/// Attachments binds <paramref name="AttachmentIds"/> to it, but only those still held by <paramref name="ClaimToken"/>.
+/// Written to the outbox in the message's transaction, so a crash after the commit cannot lose the binding.
 /// </summary>
-public sealed record MessagePosted(
+public sealed record MessageAttachmentsClaimed(
     ConversationId ConversationId,
     MessageId MessageId,
     UserId AuthorId,
-    IReadOnlyList<AttachmentId> AttachmentIds) : IntegrationEvent, IEphemeralIntegrationEvent;
+    Guid ClaimToken,
+    IReadOnlyList<AttachmentId> AttachmentIds) : IntegrationEvent, IDurableIntegrationEvent;
 
 /// <summary>Messaging: a message was hard-deleted (spec §2.5.5). Its attachments stay stored (spec §2.4.8, §8.4). No consumer yet.</summary>
 public sealed record MessageDeleted(ConversationId ConversationId, MessageId MessageId, UserId DeletedBy) : IntegrationEvent, IEphemeralIntegrationEvent;

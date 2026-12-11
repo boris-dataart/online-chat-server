@@ -59,6 +59,20 @@ describe('http client', () => {
     expect((error as ApiError).code).toBe('identity.email_taken');
   });
 
+  it('INV98_a_429_carries_the_retry_after_header_into_the_ApiError', async () => {
+    const response = () =>
+      new Response(JSON.stringify({ status: 429, code: 'rate_limited' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '42' },
+      });
+    const http = createHttpClient(fakeFetch(response));
+
+    const error = (await http.request('/api/identity/sign-in', { method: 'POST', anonymous: true }).catch((e: unknown) => e)) as ApiError;
+
+    expect(error.status).toBe(429);
+    expect(error.retryAfterSeconds).toBe(42);
+  });
+
   it('reports a 401 on a protected call as "session ended", but not on an anonymous one', async () => {
     const listener = vi.fn();
     const http = createHttpClient(fakeFetch(() => new Response(null, { status: 401 })));
@@ -97,12 +111,26 @@ describe('identity api', () => {
 
     await api.signOut();
     expect(fetchMock).toHaveBeenLastCalledWith('/api/identity/sign-out', expect.objectContaining({ method: 'POST' }));
+    // A form post from another origin cannot add this header, so it cannot sign the user out.
+    expect(lastInit(fetchMock).headers).toMatchObject({ 'X-Requested-With': 'chat-web' });
 
     await api.revokeSession('0193d1f0-aaaa-7bbb-8ccc-000000000001');
     expect(fetchMock).toHaveBeenLastCalledWith(
       '/api/identity/sessions/0193d1f0-aaaa-7bbb-8ccc-000000000001',
       expect.objectContaining({ method: 'DELETE' }),
     );
+  });
+
+  it('INV24_sends_the_custom_header_on_sign_out_only', async () => {
+    const fetchMock = fakeFetch(() => new Response(null, { status: 204 }));
+    const api = createIdentityApi(createHttpClient(fetchMock));
+
+    await api.revokeSession('0193d1f0-aaaa-7bbb-8ccc-000000000001');
+    await api.changePassword({ currentPassword: 'old-pass-1', newPassword: 'new-pass-2' });
+    await api.signIn({ email: 'a@b.co', password: 'pw-123456', keepSignedIn: true });
+    for (const call of fetchMock.mock.calls) {
+      expect((call[1]?.headers ?? {}) as Record<string, string>).not.toHaveProperty('X-Requested-With');
+    }
   });
 
   it('deletes the account with the password in a DELETE body', async () => {

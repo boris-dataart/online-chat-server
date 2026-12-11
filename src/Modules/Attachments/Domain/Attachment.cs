@@ -38,5 +38,20 @@ internal sealed class Attachment
 
     public string? Comment { get; set; }
 
+    /// <summary>
+    /// The send that holds this draft while its message is being committed (ADR-0024). Cleared when the message is bound or
+    /// the send gives up. A claim past <see cref="ClaimExpiresAt"/> no longer protects the draft. Always null once
+    /// <see cref="MessageId"/> is set. A draft sweep must skip rows that carry a claim (issue #27).
+    /// </summary>
+    public Guid? ClaimToken { get; set; }
+
+    public DateTimeOffset? ClaimExpiresAt { get; set; }
+
     public required DateTimeOffset CreatedAt { get; init; }
+}
+
+/// <summary>How long a send may hold a draft before its message commits. The commit takes milliseconds; the rest is margin for a slow database.</summary>
+internal static class AttachmentClaim
+{
+    public static readonly TimeSpan Lifetime = TimeSpan.FromMinutes(5);
 }
