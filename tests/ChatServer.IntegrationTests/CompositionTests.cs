@@ -45,7 +45,7 @@ public sealed class CompositionTests(ChatServerFixture fx)
             "ChatServer.Modules.Attachments.Application.ConversationDeletedHandler",
             "ChatServer.Modules.Messaging.Application.ConversationDeletedFeedCloser",
         ],
-        [typeof(MessagePosted)] = ["ChatServer.Modules.Attachments.Application.MessagePostedHandler"],
+        [typeof(MessageAttachmentsClaimed)] = ["ChatServer.Modules.Attachments.Application.MessageAttachmentsClaimedHandler"],
         [typeof(MessageDeleted)] = [],
         [typeof(PresenceChanged)] = ["ChatServer.Modules.Presence.Application.PresenceChangedHandler"],
     };
