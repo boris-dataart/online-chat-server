@@ -295,6 +295,25 @@ public sealed class RoomsTests(ChatServerFixture fx)
         Assert.Equal("rooms.not_private", await ProblemCodeAsync(response));
     }
 
+    /// <summary>
+    /// Documents a known gap (docs/invariants.md, #37): body-less POSTs carry no marker header, so a form posted from
+    /// another port of the same site changes membership. When #37 is fixed, this test must be inverted.
+    /// </summary>
+    [Fact]
+    public async Task KnownGap37_a_same_site_form_post_can_still_join_and_leave_a_room()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner);
+
+        using var joinForm = new FormUrlEncodedContent([]);
+        AssertStatus(HttpStatusCode.NoContent, await member.Client.PostAsync($"/api/rooms/{roomId}/join", joinForm, TestContext.Current.CancellationToken));
+        Assert.Equal(RoomRole.Member.ToString(), (await JsonAsync(await GetAsync(member.Client, $"/api/rooms/{roomId}"))).GetProperty("myRole").GetString());
+
+        using var leaveForm = new FormUrlEncodedContent([]);
+        AssertStatus(HttpStatusCode.NoContent, await member.Client.PostAsync($"/api/rooms/{roomId}/leave", leaveForm, TestContext.Current.CancellationToken));
+    }
+
     [Fact]
     public async Task INV63_owner_cannot_leave_but_a_member_can()
     {

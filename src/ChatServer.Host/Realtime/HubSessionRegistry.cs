@@ -1,3 +1,5 @@
+using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Primitives;
 using Microsoft.Extensions.Logging;
 
 namespace ChatServer.Host.Realtime;
@@ -8,7 +10,7 @@ namespace ChatServer.Host.Realtime;
 /// deleted account's open tab would keep receiving pushes.
 /// </summary>
 /// <remarks>All state changes happen under one lock; aborts run outside it so a slow abort blocks nobody.</remarks>
-internal sealed class HubSessionRegistry(TimeProvider clock, ILogger<HubSessionRegistry>? logger = null)
+internal sealed class HubSessionRegistry(TimeProvider clock, ILogger<HubSessionRegistry>? logger = null) : IOpenConnectionSessions
 {
     /// <summary>
     /// How long a revocation is remembered. It covers a connection that authenticated just before the revoke
@@ -18,9 +20,10 @@ internal sealed class HubSessionRegistry(TimeProvider clock, ILogger<HubSessionR
 
     private readonly Lock _gate = new();
     private readonly Dictionary<Guid, Dictionary<string, Action>> _connections = [];
+    private readonly Dictionary<Guid, Guid> _owners = [];
     private readonly Dictionary<Guid, DateTimeOffset> _revoked = [];
 
-    public void Register(Guid sessionId, string connectionId, Action abort)
+    public void Register(Guid sessionId, Guid userId, string connectionId, Action abort)
     {
         bool revoked;
         lock (_gate)
@@ -30,6 +33,7 @@ internal sealed class HubSessionRegistry(TimeProvider clock, ILogger<HubSessionR
                 _connections[sessionId] = set = [];
             }
 
+            _owners[sessionId] = userId;
             set[connectionId] = abort;
             revoked = _revoked.TryGetValue(sessionId, out var at) && clock.GetUtcNow() - at <= RevocationMemory;
         }
@@ -37,6 +41,15 @@ internal sealed class HubSessionRegistry(TimeProvider clock, ILogger<HubSessionR
         if (revoked)
         {
             Abort(sessionId, connectionId, abort);
+        }
+    }
+
+    /// <summary>Sessions with at least one registered connection; Identity checks them for expiry (ADR-0027).</summary>
+    public IReadOnlyCollection<OpenSession> OpenSessions()
+    {
+        lock (_gate)
+        {
+            return [.. _connections.Keys.Select(id => new OpenSession(new SessionId(id), new UserId(_owners[id])))];
         }
     }
 
@@ -50,6 +63,7 @@ internal sealed class HubSessionRegistry(TimeProvider clock, ILogger<HubSessionR
                 if (set.Count == 0)
                 {
                     _connections.Remove(sessionId);
+                    _owners.Remove(sessionId);
                 }
             }
         }

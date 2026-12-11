@@ -13,9 +13,9 @@ public sealed class HubSessionRegistryTests
         var sessionA = Guid.NewGuid();
         var sessionB = Guid.NewGuid();
         var aborted = new List<string>();
-        registry.Register(sessionA, "tab1", () => aborted.Add("tab1"));
-        registry.Register(sessionA, "tab2", () => aborted.Add("tab2"));
-        registry.Register(sessionB, "other", () => aborted.Add("other"));
+        registry.Register(sessionA, Guid.NewGuid(), "tab1", () => aborted.Add("tab1"));
+        registry.Register(sessionA, Guid.NewGuid(), "tab2", () => aborted.Add("tab2"));
+        registry.Register(sessionB, Guid.NewGuid(), "other", () => aborted.Add("other"));
 
         registry.Revoke(sessionA);
 
@@ -30,7 +30,7 @@ public sealed class HubSessionRegistryTests
         registry.Revoke(session);
 
         var aborted = false;
-        registry.Register(session, "late", () => aborted = true);
+        registry.Register(session, Guid.NewGuid(), "late", () => aborted = true);
 
         Assert.True(aborted);
     }
@@ -44,7 +44,7 @@ public sealed class HubSessionRegistryTests
         _clock.Advance(HubSessionRegistry.RevocationMemory + TimeSpan.FromSeconds(1));
 
         var aborted = false;
-        registry.Register(session, "tab", () => aborted = true);
+        registry.Register(session, Guid.NewGuid(), "tab", () => aborted = true);
 
         Assert.False(aborted);
     }
@@ -55,7 +55,7 @@ public sealed class HubSessionRegistryTests
         var registry = new HubSessionRegistry(_clock);
         var session = Guid.NewGuid();
         var aborts = 0;
-        registry.Register(session, "tab", () => aborts++);
+        registry.Register(session, Guid.NewGuid(), "tab", () => aborts++);
         registry.Unregister(session, "tab");
 
         registry.Revoke(session);
@@ -70,9 +70,9 @@ public sealed class HubSessionRegistryTests
         var registry = new HubSessionRegistry(_clock);
         var session = Guid.NewGuid();
         var aborted = new List<string>();
-        registry.Register(session, "bad", () => throw new InvalidOperationException("boom"));
-        registry.Register(session, "good1", () => aborted.Add("good1"));
-        registry.Register(session, "good2", () => aborted.Add("good2"));
+        registry.Register(session, Guid.NewGuid(), "bad", () => throw new InvalidOperationException("boom"));
+        registry.Register(session, Guid.NewGuid(), "good1", () => aborted.Add("good1"));
+        registry.Register(session, Guid.NewGuid(), "good2", () => aborted.Add("good2"));
 
         registry.Revoke(session);
 
@@ -89,9 +89,9 @@ public sealed class HubSessionRegistryTests
             var registry = new HubSessionRegistry(_clock);
             var session = Guid.NewGuid();
             var aborted = 0;
-            registry.Register(session, "closing", () => { });
+            registry.Register(session, Guid.NewGuid(), "closing", () => { });
 
-            var register = Task.Run(() => registry.Register(session, "opening", () => Interlocked.Increment(ref aborted)), TestContext.Current.CancellationToken);
+            var register = Task.Run(() => registry.Register(session, Guid.NewGuid(), "opening", () => Interlocked.Increment(ref aborted)), TestContext.Current.CancellationToken);
             var unregister = Task.Run(() => registry.Unregister(session, "closing"), TestContext.Current.CancellationToken);
             await Task.WhenAll(register, unregister);
 
