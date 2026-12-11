@@ -172,6 +172,8 @@ public sealed class PresenceFanOutTests
             return Task.CompletedTask;
         }
 
+        public Task ToUsersNotInConversationAsync(ConversationId conversationId, IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken) => Task.CompletedTask;
+
         public Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken)
             => Task.CompletedTask;
 

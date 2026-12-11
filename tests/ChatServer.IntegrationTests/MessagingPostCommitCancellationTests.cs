@@ -263,6 +263,9 @@ public sealed class MessagingPostCommitCancellationTests(ChatServerFixture fx)
             await inner.ToConversationAsync(conversationId, eventName, payload, cancellationToken);
         }
 
+        public Task ToUsersNotInConversationAsync(ConversationId conversationId, IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken)
+            => inner.ToUsersNotInConversationAsync(conversationId, userIds, eventName, payload, cancellationToken);
+
         public Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken)
             => inner.RemoveUserFromConversationAsync(conversationId, userId, cancellationToken);
 

@@ -18,6 +18,8 @@ public static class MessagingModule
         services.AddModuleDbContext<MessagingDbContext>(ModuleSchemas.Messaging);
         services.AddModuleOutbox<MessagingDbContext>(configuration);
         services.AddScoped<IConversationAccessQuery, ConversationAccessQuery>();
+        services.AddSingleton(sp => new UnreadPushCoalescer(sp.GetRequiredService<TimeProvider>(), RoomUnreadPushService.Window));
+        services.AddHostedService<RoomUnreadPushService>();
         services.AddScoped<MessageService>();
         services.AddScoped<FormerContactsService>();
         services.AddScoped<IIntegrationEventHandler<RoomDeleted>, RoomDeletedHandler>();

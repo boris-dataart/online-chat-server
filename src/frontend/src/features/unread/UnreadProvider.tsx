@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApi } from '../../api/client';
 import type { UnreadItem } from '../../api/messaging';
-import { useAutoRefresh } from '../../data/useAutoRefresh';
+import { useAutoRefresh, type RefreshPush } from '../../data/useAutoRefresh';
 import { Limits } from '../../limits';
 import { useHubEvent, useOnHubConnected } from '../../realtime/RealtimeProvider';
 
@@ -21,13 +21,17 @@ const UnreadContext = createContext<UnreadStore | null>(null);
 
 const ChannelName = 'chat-unread';
 
+/** A room with new messages that this user is not viewing: re-read the counts (ADR-0032). Coalesced like the other pushes. */
+const UnreadPushes: readonly RefreshPush[] = [{ event: 'UnreadChanged' }];
+
 /**
  * Unread counts for the sidebar (spec §2.7.1, §8.4).
  *
  * Source of truth: `GET /api/messaging/unread` (30 s, focus, reconnect: ADR-0017). Between refreshes the store patches
  * itself: a personal-chat push (`MessageNotification`) adds one, and reading a chat clears it, here (`clear`), in the
- * user's other tabs of this browser (`BroadcastChannel`) and in every other browser or device (`ReadMarkerMoved`). The server pushes nothing for
- * room messages to members who are not looking at the room, so a room badge appears at the next refresh (ADR-0018).
+ * user's other tabs of this browser (`BroadcastChannel`) and in every other browser or device (`ReadMarkerMoved`). A room
+ * message reaches a member who is not looking at the room as one coalesced `UnreadChanged` per room per about a second
+ * (ADR-0032), which only triggers a refresh; the 30 s tick still repairs a lost push.
  *
  * A refresh that was already in flight when something happened to a chat must not undo it: each clear and each push is
  * remembered with the number of the latest request started. An answer to a request started before the clear ignores that
@@ -148,7 +152,7 @@ export function UnreadProvider({ children }: { children: ReactNode }) {
 
   const refresh = useCallback(() => requestUnread(), [requestUnread]);
 
-  useAutoRefresh(refresh);
+  useAutoRefresh(refresh, { pushes: UnreadPushes });
 
   // Pushes sent while the hub was down are lost, so what earlier pushes recorded no longer says which messages the badge covers.
   useOnHubConnected(() => {

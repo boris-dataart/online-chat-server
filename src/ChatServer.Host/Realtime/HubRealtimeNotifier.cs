@@ -16,6 +16,19 @@ internal sealed class HubRealtimeNotifier(IHubContext<ChatHub> hub, Conversation
             ? Task.CompletedTask
             : hub.Clients.Groups([.. userIds.Select(RealtimeGroups.User)]).SendAsync(eventName, payload, cancellationToken);
 
+    public async Task ToUsersNotInConversationAsync(
+        ConversationId conversationId, IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken)
+    {
+        var viewing = subscriptions.ConnectionsByUser(conversationId);
+        await ToUsersAsync([.. userIds.Where(u => !viewing.ContainsKey(u))], eventName, payload, cancellationToken);
+
+        // A user who is looking at the conversation in one tab is still told in their other tabs and devices, whose badges only a push can update.
+        foreach (var user in userIds.Where(viewing.ContainsKey))
+        {
+            await hub.Clients.GroupExcept(RealtimeGroups.User(user), viewing[user]).SendAsync(eventName, payload, cancellationToken);
+        }
+    }
+
     public Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken)
         => hub.Clients.Group(RealtimeGroups.Conversation(conversationId)).SendAsync(eventName, payload, cancellationToken);
 

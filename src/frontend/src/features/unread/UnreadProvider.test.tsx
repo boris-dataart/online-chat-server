@@ -64,7 +64,37 @@ describe('unread badges (spec §2.7.1, §8.4)', () => {
     expect(within(sidebar()).getByRole('img', { name: '100 or more unread messages' })).toHaveTextContent('100+');
   });
 
-  it('INV83_a_room_badge_appears_with_the_next_refresh_because_the_server_pushes_nothing_for_closed_rooms', async () => {
+  it('INV83_a_room_badge_appears_on_the_UnreadChanged_push_without_waiting_for_the_30_s_tick', async () => {
+    const hub = createFakeHub();
+    const api = setup([]);
+    renderApp(api, '/', hub);
+    await ready();
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(1));
+
+    api.messaging.unread.mockResolvedValue({ conversations: [roomItem(4)] });
+    act(() => hub.emit('UnreadChanged', { conversationId: 'c-r-1' }));
+
+    expect(await within(sidebar()).findByRole('img', { name: '4 unread messages' })).toBeInTheDocument();
+    expect(api.messaging.unread).toHaveBeenCalledTimes(2);
+  });
+
+  it('INV83_a_burst_of_UnreadChanged_pushes_costs_one_unread_request', async () => {
+    const hub = createFakeHub();
+    const api = setup([]);
+    renderApp(api, '/', hub);
+    await ready();
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(1));
+
+    api.messaging.unread.mockResolvedValue({ conversations: [roomItem(2)] });
+    act(() => {
+      for (let i = 0; i < 5; i++) hub.emit('UnreadChanged', { conversationId: 'c-r-1' });
+    });
+
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+    expect(api.messaging.unread).toHaveBeenCalledTimes(2);
+  });
+
+  it('INV83_a_room_badge_still_appears_with_the_next_refresh_when_the_push_was_lost', async () => {
     const api = setup([]);
     renderApp(api, '/');
     await ready();

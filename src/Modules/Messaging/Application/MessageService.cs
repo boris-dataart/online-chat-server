@@ -26,6 +26,7 @@ internal sealed partial class MessageService(
     ModuleOutbox<MessagingDbContext> outbox,
     IIntegrationEventPublisher events,
     IRealtimeNotifier notifier,
+    UnreadPushCoalescer unreadPushes,
     TimeProvider clock,
     ILogger<MessageService> logger)
 {
@@ -238,7 +239,7 @@ internal sealed partial class MessageService(
         // A slow inline binding may have used up the budget above: the push gets its own, so it is never skipped for it (INV-03).
         using var pushScope = PostCommitScope();
         await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessagePosted", dto, pushScope.Token), "push MessagePosted");
-        await NotifyDirectPeerAsync(conversationId, me, message.Id, pushScope.Token);
+        await NotifyOthersAsync(conversationId, me, message.Id, pushScope.Token);
         return Result.Ok(dto);
     }
 
@@ -592,13 +593,26 @@ internal sealed partial class MessageService(
         })];
     }
 
-    private async Task NotifyDirectPeerAsync(ConversationId conversationId, UserId author, long messageId, CancellationToken ct)
+    /// <summary>
+    /// People who are not looking at the conversation: the peer of a personal chat gets <c>MessageNotification</c> at once; the
+    /// members of a room get one coalesced <c>UnreadChanged</c> per batch window (ADR-0032), never one push per message.
+    /// </summary>
+    private async Task NotifyOthersAsync(ConversationId conversationId, UserId author, long messageId, CancellationToken ct)
     {
         await BestEffortAsync(
             async () =>
             {
                 var conversation = await db.Conversations.AsNoTracking().SingleOrDefaultAsync(c => c.Id == conversationId.Value, ct);
-                if (conversation?.OtherParticipant(author.Value) is { } peer)
+                if (conversation is null)
+                {
+                    return;
+                }
+
+                if (conversation.RoomId is { } room)
+                {
+                    unreadPushes.Mark(conversationId, new RoomId(room));
+                }
+                else if (conversation.OtherParticipant(author.Value) is { } peer)
                 {
                     await notifier.ToUserAsync(
                         new UserId(peer), "MessageNotification",
