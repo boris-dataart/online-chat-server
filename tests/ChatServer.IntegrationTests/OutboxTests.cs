@@ -610,7 +610,7 @@ public sealed class OutboxTests(ChatServerFixture fx)
 
         public Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken) => Task.CompletedTask;
+        public Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, DateTimeOffset? membershipVersion, CancellationToken cancellationToken) => Task.CompletedTask;
     }
 
     private sealed class CountingHandler : IIntegrationEventHandler<FriendshipEnded>

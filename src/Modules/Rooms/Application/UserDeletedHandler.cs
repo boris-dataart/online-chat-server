@@ -32,12 +32,12 @@ internal sealed class UserDeletedHandler(RoomsDbContext db, ModuleOutbox<RoomsDb
             var ownedRoomMembers = ownedRoomIds.Count == 0
                 ? []
                 : await db.Members.Where(m => ownedRoomIds.Contains(m.RoomId))
-                    .Select(m => new { m.RoomId, m.UserId })
+                    .Select(m => new { m.RoomId, m.UserId, m.JoinedAt })
                     .ToListAsync(cancellationToken);
 
-            var otherRoomIds = await db.Members
+            var otherMemberships = await db.Members
                 .Where(m => m.UserId == user.Value && !ownedRoomIds.Contains(m.RoomId))
-                .Select(m => m.RoomId)
+                .Select(m => new { m.RoomId, m.JoinedAt })
                 .ToListAsync(cancellationToken);
 
             await db.Rooms.Where(r => ownedRoomIds.Contains(r.Id)).ExecuteDeleteAsync(cancellationToken);
@@ -53,12 +53,13 @@ internal sealed class UserDeletedHandler(RoomsDbContext db, ModuleOutbox<RoomsDb
             foreach (var member in ownedRoomMembers.Where(m => m.UserId != user.Value))
             {
                 await outbox.EnqueueAsync(
-                    new RoomMemberRemoved(new RoomId(member.RoomId), new UserId(member.UserId), RemovedBy: null, Banned: false), cancellationToken);
+                    new RoomMemberRemoved(new RoomId(member.RoomId), new UserId(member.UserId), RemovedBy: null, Banned: false, member.JoinedAt), cancellationToken);
             }
 
-            foreach (var roomId in otherRoomIds)
+            foreach (var membership in otherMemberships)
             {
-                await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), user, RemovedBy: null, Banned: false), cancellationToken);
+                await outbox.EnqueueAsync(
+                    new RoomMemberRemoved(new RoomId(membership.RoomId), user, RemovedBy: null, Banned: false, membership.JoinedAt), cancellationToken);
             }
 
             await tx.CommitAsync(cancellationToken);

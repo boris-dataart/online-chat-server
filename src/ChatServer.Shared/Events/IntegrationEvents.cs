@@ -49,12 +49,20 @@ public sealed record RoomDeleted(RoomId RoomId) : IntegrationEvent, IDurableInte
 /// <summary>Messaging: conversation and its messages deleted. Attachments purges rows, then files (INV-54).</summary>
 public sealed record ConversationDeleted(ConversationId ConversationId) : IntegrationEvent, IDurableIntegrationEvent;
 
-/// <summary>Rooms: a member left, was removed (= banned, INV-65) or the room was deleted. Hub drops the group subscription.</summary>
-public sealed record RoomMemberRemoved(RoomId RoomId, UserId UserId, UserId? RemovedBy, bool Banned) : IntegrationEvent, IDurableIntegrationEvent;
+/// <summary>
+/// Rooms: a member left, was removed (= banned, INV-65) or the room was deleted. Hub drops the group subscription.
+/// <paramref name="MembershipVersion"/> is the <c>JoinedAt</c> of the membership that ended, the version of this fact (ADR-0040):
+/// a membership that starts later has a later version, so a late delivery can tell "the member is back" from "still gone".
+/// Null in a row written before ADR-0040: the handler then applies the change as it always did.
+/// </summary>
+public sealed record RoomMemberRemoved(RoomId RoomId, UserId UserId, UserId? RemovedBy, bool Banned, DateTimeOffset? MembershipVersion = null)
+    : IntegrationEvent, IDurableIntegrationEvent;
 
 /// <summary>
 /// Social: user-to-user ban (INV-41). The DM freeze is a live check in <c>IDirectChatPolicy</c>;
 /// Messaging handles this only to tell both participants the conversation changed.
+/// Its version is <see cref="IIntegrationEvent.OccurredAt"/>, stamped inside the ban's transaction (ADR-0040): Rooms withdraws only
+/// the invitations created at or before it.
 /// </summary>
 public sealed record UserBanned(UserId BannedBy, UserId BannedUser) : IntegrationEvent, IDurableIntegrationEvent;
 

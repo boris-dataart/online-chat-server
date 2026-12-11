@@ -19,4 +19,10 @@ public interface IRoomAccessQuery
     /// with <see cref="GetRoleAsync"/> (INV-66).
     /// </summary>
     Task<IReadOnlyList<RoomId>> GetRoomsOfAsync(UserId userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The version of the user's current membership: its <c>JoinedAt</c>. A later membership of the same user in the same
+    /// room always has a later version (ADR-0040). Null whenever <see cref="GetRoleAsync"/> would return <see cref="RoomRole.None"/>.
+    /// </summary>
+    Task<DateTimeOffset?> GetMembershipVersionAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken);
 }

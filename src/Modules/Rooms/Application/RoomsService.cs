@@ -303,16 +303,18 @@ internal sealed class RoomsService(
     /// <summary>The delete itself, inside the caller's transaction and under the room lock. Returns who must be told.</summary>
     private async Task<(List<Guid> MemberIds, List<Guid> InviteeIds)> DeleteLockedRoomAsync(Guid roomId, UserId? removedBy, CancellationToken ct)
     {
-        var memberIds = await db.Members.Where(m => m.RoomId == roomId).Select(m => m.UserId).ToListAsync(ct);
+        var members = await db.Members.Where(m => m.RoomId == roomId).Select(m => new { m.UserId, m.JoinedAt }).ToListAsync(ct);
+        var memberIds = members.ConvertAll(m => m.UserId);
         var inviteeIds = await db.Invitations.Where(i => i.RoomId == roomId).Select(i => i.InviteeId).ToListAsync(ct);
         await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct); // memberships, bans, invitations cascade
 
         // Same transaction as the delete (INV-95): the purge (INV-70) cannot be lost, and RoomDeleted is first in
         // delivery order so a failing per-member handler can never hold it back (ADR-0029 §3).
         await outbox.EnqueueAsync(new RoomDeleted(new RoomId(roomId)), ct);
-        foreach (var id in memberIds)
+        foreach (var member in members)
         {
-            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), new UserId(id), removedBy, Banned: false), ct);
+            await outbox.EnqueueAsync(
+                new RoomMemberRemoved(new RoomId(roomId), new UserId(member.UserId), removedBy, Banned: false, member.JoinedAt), ct);
         }
 
         return (memberIds, inviteeIds);
@@ -387,9 +389,10 @@ internal sealed class RoomsService(
                 return Result.Fail<Unit>(denied.Error);
             }
 
+            var joinedAt = await db.Members.Where(m => m.RoomId == roomId && m.UserId == me.Value).Select(m => (DateTimeOffset?)m.JoinedAt).SingleOrDefaultAsync(ct);
             await db.Members.Where(m => m.RoomId == roomId && m.UserId == me.Value).ExecuteDeleteAsync(ct);
             withdrawnFor = await WithdrawInvitationsSentByAsync(roomId, me.Value, ct);
-            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), me, RemovedBy: null, Banned: false), ct);
+            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), me, RemovedBy: null, Banned: false, joinedAt), ct);
             await tx.CommitAsync(ct);
         }
 
@@ -443,6 +446,7 @@ internal sealed class RoomsService(
                 return Result.Fail<Unit>(denied.Error);
             }
 
+            var joinedAt = await db.Members.Where(m => m.RoomId == roomId && m.UserId == target.Value).Select(m => (DateTimeOffset?)m.JoinedAt).SingleOrDefaultAsync(ct);
             await db.Members.Where(m => m.RoomId == roomId && m.UserId == target.Value).ExecuteDeleteAsync(ct);
             if (await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == target.Value).ExecuteDeleteAsync(ct) > 0)
             {
@@ -453,7 +457,7 @@ internal sealed class RoomsService(
             // The target has a role, so by RoleOfAsync they are not banned yet.
             db.Bans.Add(new RoomBan { RoomId = roomId, UserId = target.Value, BannedBy = actor.Value, BannedAt = clock.GetUtcNow() });
             await db.SaveChangesAsync(ct);
-            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), target, actor, Banned: true), ct);
+            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), target, actor, Banned: true, joinedAt), ct);
 
             await tx.CommitAsync(ct);
         }

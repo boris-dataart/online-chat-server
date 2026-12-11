@@ -27,7 +27,8 @@ Moved out of `CLAUDE.md` so the always-loaded instructions stay small. Update th
 - Done: unsent draft uploads are kept until their room is deleted, as spec §5 requires. The draft sweep of ADR-0031 (#27) is removed, and an upload that races its room's deletion undoes itself (ADR-0035, INV-101, PR #59).
 - Done: hub requests only from an allowed Origin. Every request under `/hubs` whose `Origin` is not on the validated `Hub:AllowedOrigins` list is refused 403 before authentication, so a page on another port or sub-domain cannot use the session cookie (ADR-0036, INV-24, #48, PR #58).
 - Done: per-account sign-in brake. Failed sign-ins against one account are slowed by an in-memory exponential back-off (capped, bounded table, 429 with `Retry-After`), not a hard lockout, though a guesser who hits every expiry keeps the owner out until a password reset; a correct password or a password reset clears it (ADR-0039, INV-102, #55).
-- Next, open issue: #26 atomic stale-retry guards in outbox handlers. Every open "Known gaps" bullet in `docs/invariants.md` links its GitHub issue (label `gap`); deliberate ones are under "Accepted trade-offs" (ADR-0020).
+- Done: the stale-retry guards of `UserBannedHandler` and `RoomMemberRemovedHandler` are version fences inside the handler's own step, so a rejoin or an unban racing a late retry is no longer undone (ADR-0040, INV-41, INV-68, INV-97, #26).
+- Next: no open `gap` issues remain. Deliberate gaps are under "Accepted trade-offs" in `docs/invariants.md` (ADR-0020).
 
 **Process and repo (done):** dev-loop scripts and incremental Stop hook, main branch protection, README.
 
