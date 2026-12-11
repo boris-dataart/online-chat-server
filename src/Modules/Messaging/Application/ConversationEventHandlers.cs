@@ -8,11 +8,18 @@ using Microsoft.EntityFrameworkCore;
 namespace ChatServer.Modules.Messaging.Application;
 
 /// <summary>INV-68: a user who left or was removed (= banned) stops receiving the room's live feed at once.</summary>
-internal sealed class RoomMemberRemovedHandler(MessagingDbContext db, IRealtimeNotifier notifier)
+internal sealed class RoomMemberRemovedHandler(MessagingDbContext db, IRealtimeNotifier notifier, IRoomAccessQuery rooms)
     : IIntegrationEventHandler<RoomMemberRemoved>
 {
     public async Task HandleAsync(RoomMemberRemoved integrationEvent, CancellationToken cancellationToken)
     {
+        // ADR-0015: delivery order is not guaranteed. A late retry must not cut off a member who rejoined.
+        // Fail closed: only an affirmative current role keeps the subscription.
+        if (await rooms.GetRoleAsync(integrationEvent.RoomId, integrationEvent.UserId, cancellationToken) != RoomRole.None)
+        {
+            return;
+        }
+
         var conversationIds = await db.Conversations.AsNoTracking()
             .Where(c => c.RoomId == integrationEvent.RoomId.Value)
             .Select(c => c.Id)

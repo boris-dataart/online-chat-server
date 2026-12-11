@@ -177,20 +177,25 @@ internal sealed partial class MessageService(
         var known = bound.Count == 0
             ? null
             : new Dictionary<long, IReadOnlyList<AttachmentInfo>> { [message.Id] = bound };
-        var dto = (await BuildAsync([message], conversationId, known, ct))[0];
+        // The message is committed: from here on the request token (client disconnect) must not abandon the
+        // attachment binding, the compensating delete or the push (INV-83, INV-03).
+        using var postCommit = PostCommitScope();
+        var after = postCommit.Token;
+        var dto = (await BuildAsync([message], conversationId, known, after))[0];
 
         await BestEffortAsync(
-            () => events.PublishAsync(new MessagePosted(conversationId, new MessageId(message.Id), me, ids), ct), "publish MessagePosted");
-        if (ids.Count > 0 && !await AttachmentsBoundAsync(conversationId, message.Id, ids.Count, ct))
+            () => events.PublishAsync(new MessagePosted(conversationId, new MessageId(message.Id), me, ids), after), "publish MessagePosted");
+        if (ids.Count > 0 && !await AttachmentsBoundSafelyAsync(conversationId, message.Id, ids.Count, after))
         {
-            // A concurrent send claimed an attachment, or binding failed: never leave a message that lost its files.
-            await db.Messages.Where(m => m.Id == message.Id).ExecuteDeleteAsync(CancellationToken.None);
+            // A concurrent send claimed an attachment, or binding failed or could not be verified: never leave a message that lost its files.
+            using var compensation = PostCommitScope();
+            await db.Messages.Where(m => m.Id == message.Id).ExecuteDeleteAsync(compensation.Token);
             return Result.Fail<MessageDto>(new ConflictError(
                 "attachment_conflict", "An attachment could not be attached to this message. Upload it again and retry."));
         }
 
-        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessagePosted", dto, ct), "push MessagePosted");
-        await NotifyDirectPeerAsync(conversationId, me, message.Id, ct);
+        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessagePosted", dto, after), "push MessagePosted");
+        await NotifyDirectPeerAsync(conversationId, me, message.Id, after);
         return Result.Ok(dto);
     }
 
@@ -224,8 +229,10 @@ internal sealed partial class MessageService(
             return MessageNotFound<MessageDto>(); // deleted while we were editing
         }
 
-        var dto = (await BuildAsync([message], conversationId, null, ct))[0];
-        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessageEdited", dto, ct), "push MessageEdited");
+        using var postCommit = PostCommitScope();
+        var after = postCommit.Token;
+        var dto = (await BuildAsync([message], conversationId, null, after))[0];
+        await BestEffortAsync(() => notifier.ToConversationAsync(conversationId, "MessageEdited", dto, after), "push MessageEdited");
         return Result.Ok(dto);
     }
 
@@ -261,10 +268,12 @@ internal sealed partial class MessageService(
             return MessageNotFound<Unit>(); // a concurrent delete won; publish and push only once
         }
 
+        using var postCommit = PostCommitScope();
+        var after = postCommit.Token;
         await BestEffortAsync(
-            () => events.PublishAsync(new MessageDeleted(conversationId, new MessageId(messageId), me), ct), "publish MessageDeleted");
+            () => events.PublishAsync(new MessageDeleted(conversationId, new MessageId(messageId), me), after), "publish MessageDeleted");
         await BestEffortAsync(
-            () => notifier.ToConversationAsync(conversationId, "MessageDeleted", new MessageDeletedPush(conversationId.Value, messageId), ct),
+            () => notifier.ToConversationAsync(conversationId, "MessageDeleted", new MessageDeletedPush(conversationId.Value, messageId), after),
             "push MessageDeleted");
         return Result.Ok();
     }
@@ -377,6 +386,22 @@ internal sealed partial class MessageService(
     private async Task<bool> AttachmentsBoundAsync(ConversationId conversationId, long messageId, int expected, CancellationToken ct)
         => (await attachments.GetForMessagesAsync(conversationId, [new MessageId(messageId)], ct)).Count == expected;
 
+    /// <summary>A binding check that fails (fault or timeout) counts as "not bound", so the caller removes the message instead of leaving it empty.</summary>
+    private async Task<bool> AttachmentsBoundSafelyAsync(ConversationId conversationId, long messageId, int expected, CancellationToken ct)
+    {
+        try
+        {
+            return await AttachmentsBoundAsync(conversationId, messageId, expected, ct);
+        }
+#pragma warning disable CA1031 // Unverifiable binding is treated as unbound (INV-83).
+        catch (Exception ex)
+#pragma warning restore CA1031
+        {
+            LogSideEffectFailed(logger, ex, "verify attachment binding");
+            return false;
+        }
+    }
+
     private async Task<Conversation?> FindDirectAsync(Guid low, Guid high, CancellationToken ct)
         => await db.Conversations.AsNoTracking().SingleOrDefaultAsync(
             c => c.Kind == ConversationKind.Direct && c.DirectUserLowId == low && c.DirectUserHighId == high, ct);
@@ -460,27 +485,34 @@ internal sealed partial class MessageService(
 
     private async Task NotifyDirectPeerAsync(ConversationId conversationId, UserId author, long messageId, CancellationToken ct)
     {
-        var conversation = await db.Conversations.AsNoTracking().SingleOrDefaultAsync(c => c.Id == conversationId.Value, ct);
-        if (conversation?.OtherParticipant(author.Value) is { } peer)
-        {
-            await BestEffortAsync(
-                () => notifier.ToUserAsync(
-                    new UserId(peer), "MessageNotification",
-                    new MessageNotificationPush(conversationId.Value, messageId, author.Value), ct),
-                "push MessageNotification");
-        }
+        await BestEffortAsync(
+            async () =>
+            {
+                var conversation = await db.Conversations.AsNoTracking().SingleOrDefaultAsync(c => c.Id == conversationId.Value, ct);
+                if (conversation?.OtherParticipant(author.Value) is { } peer)
+                {
+                    await notifier.ToUserAsync(
+                        new UserId(peer), "MessageNotification",
+                        new MessageNotificationPush(conversationId.Value, messageId, author.Value), ct);
+                }
+            },
+            "push MessageNotification");
     }
 
-    /// <summary>The message is already committed; a failing push or handler must not turn the request into an error.</summary>
+    /// <summary>
+    /// A token for the steps that follow a commit. It deliberately ignores the request token, which a client
+    /// disconnect cancels, and is bounded so a hung push cannot hold the request forever.
+    /// </summary>
+    private static CancellationTokenSource PostCommitScope() => new(PostCommitBudget);
+
+    private static readonly TimeSpan PostCommitBudget = TimeSpan.FromSeconds(30);
+
+    /// <summary>The data is already committed; a failing, timed-out or cancelled push or handler must not turn the request into an error.</summary>
     private async Task BestEffortAsync(Func<Task> action, string what)
     {
         try
         {
             await action();
-        }
-        catch (OperationCanceledException)
-        {
-            throw;
         }
 #pragma warning disable CA1031 // Persisted data stays correct; delivery is retried by the next history load.
         catch (Exception ex)

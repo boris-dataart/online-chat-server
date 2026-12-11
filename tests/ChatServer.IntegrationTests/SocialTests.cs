@@ -1,6 +1,8 @@
 using System.Net;
+using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Events;
 using ChatServer.Shared.Primitives;
+using Microsoft.Extensions.DependencyInjection;
 using static ChatServer.IntegrationTests.SocialRoomsHost;
 
 namespace ChatServer.IntegrationTests;
@@ -17,6 +19,22 @@ public sealed class SocialTests(ChatServerFixture fx)
         var sent = await JsonAsync(await PostAsync(a.Client, "/api/social/friend-requests", new { username = b.Username, message = "hi" }));
         AssertStatus(HttpStatusCode.NoContent, await PostAsync(b.Client, $"/api/social/friend-requests/{sent.GetProperty("id").GetGuid()}/accept"));
         return (a, b);
+    }
+
+    [Fact]
+    public async Task INV04_friends_list_uses_the_same_presence_names_as_the_push()
+    {
+        var (a, b) = await FriendsAsync();
+        using var _a = a;
+        using var _b = b;
+
+        async Task<string?> PresenceOfBAsync()
+            => (await JsonAsync(await GetAsync(a.Client, "/api/social/friends")))[0].GetProperty("presence").GetString();
+
+        Assert.Equal("offline", await PresenceOfBAsync());
+        var tracker = Factory.Services.GetRequiredService<IPresenceTracker>(); // the host these clients talk to
+        tracker.TabConnected(b.Id, "conn-" + Guid.NewGuid());
+        Assert.Equal("online", await PresenceOfBAsync());
     }
 
     [Fact]

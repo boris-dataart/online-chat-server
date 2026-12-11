@@ -8,12 +8,7 @@ namespace ChatServer.Modules.Presence.Application;
 /// <summary>Pushed to observers as event <c>PresenceChanged</c>.</summary>
 internal sealed record PresenceUpdate(Guid UserId, string Status)
 {
-    public static string Name(PresenceStatus status) => status switch
-    {
-        PresenceStatus.Online => "online",
-        PresenceStatus.Afk => "afk",
-        _ => "offline",
-    };
+    public static string Name(PresenceStatus status) => status.ToWireName();
 }
 
 /// <summary>

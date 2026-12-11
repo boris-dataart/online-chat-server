@@ -29,10 +29,9 @@ public sealed class FriendRequestRulesTests
         => Assert.Equal("social.self_request", CodeOf(FriendRequestRules.Validate(A, A, null, PairState.None)));
 
     [Fact]
-    public void INV40_text_limit_is_measured_in_utf8_bytes()
+    public void INV40_text_limit_is_measured_in_characters()
     {
-        var chars = Limits.MaxFriendRequestTextLength / 2;
-        var exactly = new string('é', chars); // 2 bytes each
+        var exactly = new string('é', Limits.MaxFriendRequestTextLength); // spec §8.1: characters, not bytes
         Assert.Null(CodeOf(FriendRequestRules.Validate(A, B, exactly, PairState.None)));
         Assert.Equal("social.text_too_long", CodeOf(FriendRequestRules.Validate(A, B, exactly + "a", PairState.None)));
     }
