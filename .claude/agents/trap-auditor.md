@@ -26,6 +26,13 @@ The web client (`src/frontend/`, ADR-0016, ADR-0017, ADR-0018) and its nginx pro
 
 Focus on subtle concurrency, domain-rule, scale, state and contract traps, not cosmetic style.
 
+## Reading budget
+
+The caller passes the changed-file list and the touched `INV-xx` ids; if it did not, take them from `git diff --name-only main...HEAD`.
+Do not read `docs/spec.md`, `docs/invariants.md` or the ADRs whole. For each module or area in the diff, `grep -n` for its section or ids and read only those ranges, plus "Known gaps" and "Accepted trade-offs" so you can apply the skip rules above.
+Read a changed file in full only when the diff hunk is not enough to judge the trap. In a re-audit of a fix delta, look at that delta and the code around it, not the whole branch.
+Invariant coverage (an `INV-xx` with no test named for it, or docs not updated) belongs to `invariant-auditor`; do not repeat it here.
+
 ## What to look for
 
 1. **Outbox, inbox and data lifecycle (ADR-0015, INV-95–97, INV-54, INV-70, INV-25)**

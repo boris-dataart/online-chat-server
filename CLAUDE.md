@@ -11,6 +11,7 @@ It is built as a **.NET 11 / C# 15 modular monolith** on PostgreSQL, for **300 c
 - Rules that must always hold: [`docs/invariants.md`](docs/invariants.md), as `INV-xx` ids.
 - Decisions and their reasons: [`docs/adr/`](docs/adr/README.md).
 - Diagrams (C4): [`docs/architecture/`](docs/architecture/README.md).
+- Phase and slice status: [`docs/roadmap.md`](docs/roadmap.md).
 
 ## Authoritative hierarchy
 
@@ -25,28 +26,46 @@ When two sources disagree, the higher one wins. Fix the lower one, never the hig
    Update the diagrams and ownership table, or add an ADR, whenever a structural decision changes.
 4. **Code and tests** implement the three layers above.
 
+## Reading the docs without flooding the context
+
+`docs/invariants.md` (38 KB) and `docs/spec.md` (26 KB) are large. Do not `cat`, `sed` or `Read` them whole.
+Find the part you need, then read only that range:
+
+```bash
+grep -n 'INV-6' docs/invariants.md        # rules, tests and gaps for an id range
+grep -n '^## ' docs/invariants.md         # section map (1-6 KB each, named after spec sections)
+grep -n '^\*\*2\.4' docs/spec.md          # spec headings are bold lines such as **2.4.7 Owner and Admin Roles**
+```
+
+then `Read` with `offset` and `limit`. Read "Known gaps" and "Accepted trade-offs" only when the change could touch them.
+
 ## Commands
 
-```bash
-dotnet build ChatServer.slnx                                   # warnings are errors
-dotnet test --project tests/ChatServer.UnitTests               # no Docker needed
-dotnet test --project tests/ChatServer.ArchTests               # no Docker needed
-dotnet test --project tests/ChatServer.IntegrationTests        # needs Docker (Testcontainers)
-dotnet test                                                    # everything
-dotnet run --project tests/ChatServer.LoadTests -- --dry-run   # load harness plan
-docker compose up --build                                      # UI on :8081, API on :8080, no .env required
-```
-
-Web client (`src/frontend/`, Node from `.nvmrc`, ADR-0016):
+Use **Release** everywhere, so the Stop hook, your iteration and CI share one `bin/obj` and nothing compiles twice. Warnings are errors.
 
 ```bash
-npm ci                 # in src/frontend
-npm run dev            # Vite on :5173, proxies /api and /hubs to :8080
-npm run lint           # ESLint, no warnings allowed
-npm run typecheck      # tsc --noEmit
-npm test               # Vitest + Testing Library (jsdom)
-npm run build          # production build into dist/
+scripts/verify.sh                  # CI build-and-test steps in order, one line per step: build, unit, arch, integration, load dry run
+scripts/verify.sh --fast           # build, unit, arch (no Docker)
+scripts/verify.sh --frontend       # the above plus the frontend job (npm ci, lint, typecheck, test, build)
+scripts/compose-smoke.sh           # INV-90 and the web-client probes, exactly as the compose-smoke CI job (needs Docker)
+scripts/test-inv.sh INV65          # only the tests named for an invariant, across the three .NET test projects
+docker compose up --build          # UI on :8081, API on :8080, no .env required
 ```
+
+Fast feedback while iterating (full suites belong to the verify step, not the inner loop):
+
+```bash
+dotnet build ChatServer.slnx --configuration Release
+dotnet test --project tests/ChatServer.UnitTests --configuration Release --no-build
+dotnet test --project tests/ChatServer.IntegrationTests --configuration Release --no-build --filter-class '*RoomsTests'   # needs Docker
+dotnet test --project tests/ChatServer.IntegrationTests --configuration Release --no-build --filter-method '*INV65_*'
+(cd src/frontend && npx vitest run src/features/rooms)                                                                     # one frontend area
+```
+
+Run `scripts/compose-smoke.sh` only when compose, a Dockerfile, `nginx.conf`, configuration defaults or a **new module schema** changed.
+A migration alone is covered by the integration tests, which apply every migration on startup.
+
+Web client (`src/frontend/`, Node from `.nvmrc`, ADR-0016): `npm run dev` (Vite on :5173, proxies `/api` and `/hubs` to :8080), `npm run lint` (no warnings), `npm run typecheck`, `npm test` (Vitest, jsdom), `npm run build`.
 
 Add a migration (each module has its own context and schema):
 
@@ -58,12 +77,9 @@ dotnet ef migrations add <Name> --project src/Modules/<Module>/ChatServer.Module
 
 `dotnet tool restore` installs the pinned `dotnet-ef`. The SDK is pinned in `global.json`. Tests run on Microsoft.Testing.Platform.
 
-CI (`.github/workflows/ci.yml`) runs on every PR and on pushes to `main`:
-- `build-and-test`: Release build, then unit, arch and integration tests, then the load-harness dry run.
-- `frontend`: in `src/frontend`, `npm ci`, lint, typecheck, tests, build.
-- `compose-smoke`: `docker compose up --wait` with no `.env`, probes `/health/ready`, checks the six schemas, and probes the UI on :8081.
-
-Keep the workflow's commands in step with the ones above.
+A Stop hook (`.claude/hooks/stop-fast-tests.sh`) runs the unit and arch tests at the end of a turn, only when .NET sources changed since the last green run.
+CI (`.github/workflows/ci.yml`) runs `build-and-test`, `frontend` and `compose-smoke` (which calls `scripts/compose-smoke.sh`).
+When you change a verify step, change `scripts/verify.sh` and the workflow together.
 
 ## Layout
 
@@ -78,6 +94,7 @@ src/Modules/<Module>/         Identity · Social · Rooms · Messaging · Attach
     Infrastructure/Persistence/  <Module>DbContext, design-time factory, Migrations/
     Endpoints/                FastEndpoints, internal, routes /api/<module>/...
 tests/                        UnitTests · ArchTests · IntegrationTests · LoadTests
+scripts/                      verify.sh · compose-smoke.sh · test-inv.sh
 ```
 
 ## Hard rules
@@ -95,25 +112,16 @@ These are enforced by `tests/ChatServer.ArchTests` and `IntegrationTests/SchemaI
 
 ## Branch, CI and PR workflow
 
-Every feature slice follows this. `/ship-slice <module/feature>` ([`.claude/commands/ship-slice.md`](.claude/commands/ship-slice.md)) runs it end to end and supersedes `/slice`, which covers only design, tests and implementation.
+`/ship-slice <module/feature>` ([`.claude/commands/ship-slice.md`](.claude/commands/ship-slice.md)) runs a feature slice end to end and holds the full procedure; `/slice` covers only design, tests and implementation.
 Commit, push and open the PR only once the user has asked you to ship the slice (invoking `/ship-slice` is that ask).
 
 1. **Branch.** Never edit or commit on `main`. Update `main` (`git fetch origin && git switch main && git pull --ff-only`), then create `feature/<name>` from it. A `feature/<name>` branch that already exists with no commits beyond `main` may be reused.
-2. **Spec first.** Read the relevant spec section and list the `INV-xx` rules the slice touches. Ambiguity means stop and ask.
-3. **Verify locally**, in the order CI uses (warnings are errors; the Release configuration matches CI, and CI adds only `--no-restore`/`--no-build`):
-   ```bash
-   dotnet build ChatServer.slnx --configuration Release
-   dotnet test --project tests/ChatServer.UnitTests --configuration Release
-   dotnet test --project tests/ChatServer.ArchTests --configuration Release
-   dotnet test --project tests/ChatServer.IntegrationTests --configuration Release
-   dotnet run --project tests/ChatServer.LoadTests --configuration Release -- --dry-run
-   ```
-   When the change touches `src/frontend/`, also run `npm ci && npm run lint && npm run typecheck && npm test && npm run build` there (the `frontend` job).
-   When the change touches compose, Dockerfile, configuration defaults or schemas, also check INV-90 the way the `compose-smoke` job does: confirm `.env` is absent (move it aside if present), run `docker compose up --build --detach --wait --wait-timeout 180`, probe `/health/ready` and `/api/rooms/_ping` on :8080 and `/`, `/reset-password?token=probe`, `/api/rooms/_ping` and an anonymous `POST /hubs/chat/negotiate` (401) and a signed-in WebSocket-upgrade `GET /hubs/chat` (101) on :8081, confirm the six schemas exist, then `docker compose down --volumes`.
-4. **Audit.** Run the `invariant-auditor` and `trap-auditor` subagents on `git diff main...HEAD`. Fix every concrete defect either reports, then re-run step 3.
-5. **Docs.** Update `docs/invariants.md`, `docs/architecture/` and `docs/adr/` as the change requires (see "When changing behaviour"): a new decision gets a new ADR, and an accepted ADR is superseded, never edited. Update "Current phase" below if it changed.
+2. **Spec first.** Read the relevant spec section and the `INV-xx` rules the slice touches (see "Reading the docs"). Ambiguity means stop and ask.
+3. **Verify** with `scripts/verify.sh` (add `--frontend` when `src/frontend/` changed, and run `scripts/compose-smoke.sh` for the cases listed under "Commands"). If Docker is unavailable, say what was not verified.
+4. **Audit.** Run the `invariant-auditor` and `trap-auditor` subagents on `git diff main...HEAD`; fix every concrete defect, then re-audit only the fix delta and re-run step 3.
+5. **Docs.** Update `docs/invariants.md`, `docs/architecture/` and `docs/adr/` as the change requires (see "When changing behaviour"): a new decision gets a new ADR, and an accepted ADR is superseded, never edited. Update `docs/roadmap.md` if a slice or phase changed status.
 6. **Commit** cleanly on `feature/<name>`, with the attribution line the session requires.
-7. **Push** the branch to origin and **open a PR targeting `main`** with `gh pr create`. If `gh` is missing or not authenticated, give the user the exact `git push -u origin feature/<name>` and PR steps instead.
+7. **Push** the branch and **open a PR targeting `main`** with `gh pr create`. If `gh` is missing or not authenticated, give the user the exact `git push -u origin feature/<name>` and PR steps instead.
 8. **Never delete a branch on origin**, and never merge a PR unless the user asks.
 
 ## Coding conventions
@@ -144,25 +152,11 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
 
 ## Configuration
 
-- `docker-compose.yml` gives every variable a default. `.env.example` documents the overrides; `.env` is gitignored.
-- ASP.NET keys: `ConnectionStrings:Chat`, `Database:MigrateOnStartup`, `ForwardedHeaders:TrustedProxy` (IP or host whose `X-Forwarded-For` is trusted; unset by default, `web` in compose), `Attachments:RootPath|MaxFileBytes|MaxImageBytes`, `Presence:AfkThresholdSeconds|SweepIntervalMs`, `Outbox:PollIntervalMs|BatchSize|MaxAttempts|BackoffBaseMs|BackoffMaxMs|JitterFraction|LockTimeoutSeconds|InlineDispatch|BackgroundEnabled`.
-  Startup validation rejects limits above the spec.
+`docker-compose.yml` gives every variable a default; `.env.example` documents the overrides and lists the ASP.NET configuration keys; `.env` is gitignored.
+Startup validation rejects limits above the spec.
 
 ## Current phase
 
-**Phase 1 (done):** solution scaffold, schemas and baseline tables, contracts, hub and session-auth skeleton, presence aggregation, fail-closed and DB-before-disk primitives, guard-rail tests, compose.
-
-**Phase 2:**
-- Done: feature endpoints (registration and sign-in, rooms, messages, uploads and downloads, contacts) and presence fan-out.
-- Done: per-module transactional outbox and consumer inbox (ADR-0015).
-- Done: runnable load scenarios (`ConnectStorm`, `RoomFanout`, `PresenceFlip`, `HistoryScroll`) against a live stack; CI still runs only `--dry-run`.
-- Open: run the load scenarios in CI (needs the compose stack and about ten minutes).
-
-**Phase 3: web UI, in slices** (`src/frontend/`, ADR-0016):
-- Slice 1 (done): design tokens and the Appendix A shell; sign in, register, forgot and reset password; Sessions; change password and delete account; API and hub client wiring; `web` container.
-- Slice 2 (done): sidebar with accordion compaction, public catalog and Create Room, private rooms and invitations, contacts (friend requests, remove, user bans), read-only room and personal chat views with the frozen-chat state, the right-hand room panel and the five-tab Manage Room modal; data freshness per ADR-0017; `GET /api/rooms/{id}/invitations` (INV-69).
-- Slice 3 (done): message timeline with grouping, day separators, windowing for 10,000+ messages and anchored scrolling; composer with reply, edit, UTF-8 byte limit, attachments from the file picker and paste (3 MB images, 20 MB files); delete by author or room admin; live pushes and catch-up after reconnects; unread badges and read markers; presence in the personal chat header; `GET /api/messaging/unread` items now carry `kind`, `roomId` and `otherUserId` (ADR-0018).
-- Slice 4 (done): narrow screens (room info drawer at 1024 px, collapsed rail and "Menu" at 720 px), overflow and design-token pass, connection banner, honest loading and error states with "Try again", lost-membership wording, emoji picker, shared dialog focus rule (ADR-0019); nginx gzip and exact `/api`, `/hubs` 404, and a WebSocket-upgrade probe in `compose-smoke`.
-- Next: list frozen personal chats with former friends (needs a backend endpoint, see Known gaps, issue #22), a push for room unread counts (issue #21). Every open "Known gaps" bullet in `docs/invariants.md` links its GitHub issue (label `gap`); deliberate ones are under "Accepted trade-offs" (ADR-0020).
-
-**Out of scope until the core is complete:** Jabber/XMPP (ADR-0010).
+Phases 1 and 2 are done; Phase 3 (web UI, `src/frontend/`, ADR-0016) has slices 1 to 4 done. Open work and the "Next" list: [`docs/roadmap.md`](docs/roadmap.md).
+Every open "Known gaps" bullet in `docs/invariants.md` links its GitHub issue (label `gap`); deliberate ones are under "Accepted trade-offs" (ADR-0020).
+Out of scope until the core is complete: Jabber/XMPP (ADR-0010).
