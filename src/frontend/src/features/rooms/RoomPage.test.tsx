@@ -1,0 +1,235 @@
+import { act, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import { ApiError } from '../../api/errors';
+import { alice, createFakeApi, createFakeHub, member, renderApp, room } from '../../test/fakeApi';
+
+function memberRoom(role: 'Owner' | 'Admin' | 'Member' = 'Member') {
+  const api = createFakeApi(alice);
+  api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'engineering', myRole: role, memberCount: 3 }));
+  api.rooms.members.mockResolvedValue([
+    member('u-olga', 'olga', 'Owner'),
+    member('u-dave', 'dave', 'Admin'),
+    member('u-alice', 'alice'),
+    member('u-bob', 'bob'),
+  ]);
+  return api;
+}
+
+describe('Room view', () => {
+  it('INV24_the_room_view_keeps_its_content_when_a_background_refresh_fails', async () => {
+    const api = memberRoom();
+    renderApp(api, '/rooms/r-1');
+    expect(await screen.findByRole('heading', { name: '# engineering' })).toBeInTheDocument();
+    await screen.findByText('Members (4)');
+
+    api.rooms.get.mockRejectedValue(new ApiError(502));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await waitFor(() => expect(api.rooms.get).toHaveBeenCalledTimes(2));
+
+    expect(screen.getByRole('heading', { name: '# engineering' })).toBeInTheDocument();
+    expect(screen.queryByText('Room not available')).not.toBeInTheDocument();
+  });
+
+  it('INV65_the_member_list_drops_a_removed_member_on_the_next_refresh', async () => {
+    const api = memberRoom();
+    renderApp(api, '/rooms/r-1');
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+    expect(await within(info).findByText('bob')).toBeInTheDocument();
+
+    api.rooms.members.mockResolvedValue([member('u-olga', 'olga', 'Owner'), member('u-alice', 'alice')]);
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+
+    await waitFor(() => expect(within(info).queryByText('bob')).not.toBeInTheDocument());
+  });
+
+  it('shows the room header, info, members and the read-only history', async () => {
+    const api = memberRoom();
+    api.messaging.messages.mockResolvedValue({
+      messages: [
+        { id: 2, conversationId: 'c-r-1', authorId: 'u-bob', authorName: 'bob', text: 'second', createdAt: '2026-12-05T10:02:00Z', editedAt: null, replyTo: null, attachments: [] },
+        { id: 1, conversationId: 'c-r-1', authorId: 'u-olga', authorName: 'olga', text: 'first', createdAt: '2026-12-05T10:01:00Z', editedAt: null, replyTo: null, attachments: [{ id: 'a-1', fileName: 'spec-v3.pdf', contentType: 'application/pdf', sizeBytes: 10, isImage: false, comment: null }] },
+      ],
+      nextBefore: null,
+    });
+    renderApp(api, '/rooms/r-1');
+
+    expect(await screen.findByRole('heading', { name: '# engineering' })).toBeInTheDocument();
+    expect(screen.getByText('backend + frontend')).toBeInTheDocument();
+    const log = within(await screen.findByRole('list', { name: 'Messages' })).getAllByRole('listitem');
+    expect(log.map((li) => li.textContent)).toEqual([
+      expect.stringContaining('olga: first'),
+      expect.stringContaining('bob: second'),
+    ]);
+    expect(screen.getByText('Attachment: spec-v3.pdf')).toBeInTheDocument();
+
+    const info = screen.getByRole('complementary', { name: 'Room info' });
+    expect(within(info).getByText('Public room')).toBeInTheDocument();
+    expect(await within(info).findByText('Members (4)')).toBeInTheDocument();
+    expect(within(info).getByText(/Owner:/)).toHaveTextContent('Owner: olga');
+    expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
+  });
+
+  it('INV63_the_owner_has_no_leave_action_only_a_hint', async () => {
+    renderApp(memberRoom('Owner'), '/rooms/r-1');
+
+    expect(await screen.findByText(/Owners cannot leave/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Leave room' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Manage room' })).toBeInTheDocument();
+  });
+
+  it('a member can leave after confirming', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom('Member');
+    renderApp(api, '/rooms/r-1');
+
+    await user.click(await screen.findByRole('button', { name: 'Leave room' }));
+    const confirm = await screen.findByRole('dialog', { name: 'Leave room' });
+    await user.click(within(confirm).getByRole('button', { name: 'Leave room' }));
+
+    expect(api.rooms.leave).toHaveBeenCalledWith('r-1');
+    await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/rooms'));
+  });
+
+  it('a_public_room_I_have_not_joined_offers_Join_and_loads_no_members_or_messages', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(alice);
+    api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'engineering', myRole: 'None', memberCount: 38 }));
+    renderApp(api, '/rooms/r-1');
+
+    expect(await screen.findByText('You are not a member of this room.')).toBeInTheDocument();
+    expect(screen.getByText('Members (38)')).toBeInTheDocument();
+    expect(api.rooms.members).not.toHaveBeenCalled();
+    expect(api.messaging.openRoomConversation).not.toHaveBeenCalled();
+
+    api.rooms.get.mockResolvedValue(room({ id: 'r-1', name: 'engineering', myRole: 'Member' }));
+    await user.click(screen.getByRole('button', { name: 'Join room' }));
+    expect(api.rooms.join).toHaveBeenCalledWith('r-1');
+    await waitFor(() => expect(api.rooms.members).toHaveBeenCalledWith('r-1'));
+  });
+
+  it('a room that is gone (404) says so and links to the catalog', async () => {
+    const api = createFakeApi(alice);
+    api.rooms.get.mockRejectedValue(new ApiError(404, { code: 'rooms.not_found' }));
+    renderApp(api, '/rooms/r-9');
+
+    expect(await screen.findByText('This room does not exist, or you no longer have access to it.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Browse public rooms' })).toHaveAttribute('href', '/rooms');
+  });
+
+  it('INV68_removed_from_the_room_the_next_refresh_closes_the_view', async () => {
+    const hub = createFakeHub();
+    const api = memberRoom();
+    renderApp(api, '/rooms/r-1', hub);
+    await screen.findByRole('heading', { name: '# engineering' });
+
+    api.rooms.get.mockRejectedValue(new ApiError(404, { code: 'rooms.not_found' }));
+    act(() => hub.reconnect());
+
+    expect(await screen.findByText('This room does not exist, or you no longer have access to it.')).toBeInTheDocument();
+  });
+
+  it('INV68_INV70_conversation_deleted_leaves_the_room_view_and_refreshes_my_rooms', async () => {
+    const hub = createFakeHub();
+    const api = memberRoom();
+    renderApp(api, '/rooms/r-1', hub);
+    await screen.findByRole('heading', { name: '# engineering' });
+    await waitFor(() => expect(hub.joinConversation).toHaveBeenCalledWith('c-r-1'));
+    const before = api.rooms.mine.mock.calls.length;
+
+    act(() => hub.emit('ConversationDeleted', { conversationId: 'c-r-1' }));
+
+    expect(await screen.findByText('This room was deleted, or you no longer have access to it.')).toBeInTheDocument();
+    await waitFor(() => expect(api.rooms.mine.mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('ignores a deletion of another conversation', async () => {
+    const hub = createFakeHub();
+    renderApp(memberRoom(), '/rooms/r-1', hub);
+    await screen.findByRole('heading', { name: '# engineering' });
+    await waitFor(() => expect(hub.joinConversation).toHaveBeenCalled());
+
+    act(() => hub.emit('ConversationDeleted', { conversationId: 'c-other' }));
+
+    expect(screen.getByRole('heading', { name: '# engineering' })).toBeInTheDocument();
+  });
+
+  it('INV68_unsubscribes_from_the_conversation_when_the_view_closes', async () => {
+    const user = userEvent.setup();
+    const hub = createFakeHub();
+    renderApp(memberRoom(), '/rooms/r-1', hub);
+    await waitFor(() => expect(hub.joinConversation).toHaveBeenCalledWith('c-r-1'));
+
+    await user.click(screen.getByRole('link', { name: 'Contacts' }));
+
+    await waitFor(() => expect(hub.leaveConversation).toHaveBeenCalledWith('c-r-1'));
+  });
+});
+
+describe('Room members and presence', () => {
+  it('INV04_member_status_comes_from_the_snapshot_and_follows_pushes', async () => {
+    const hub = createFakeHub();
+    const api = memberRoom();
+    api.presence.snapshot.mockResolvedValue({ users: [{ userId: 'u-bob', status: 'afk' }, { userId: 'u-dave', status: 'online' }] });
+    renderApp(api, '/rooms/r-1', hub);
+
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+    const bob = (await within(info).findByText('bob')).closest('li')!;
+    await waitFor(() => expect(within(bob).getByText('AFK')).toBeInTheDocument());
+    expect(within(bob).getByText('◐')).toBeInTheDocument();
+    expect(api.presence.snapshot).toHaveBeenCalledWith(expect.arrayContaining(['u-bob', 'u-dave', 'u-olga', 'u-alice']));
+
+    act(() => hub.emit('PresenceChanged', { userId: 'u-bob', status: 'online' }));
+
+    await waitFor(() => expect(within(bob).getByText('online')).toBeInTheDocument());
+  });
+
+  it('member menu offers admin, ban and contact actions per the viewer role', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom('Owner');
+    renderApp(api, '/rooms/r-1');
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+
+    await user.click(await within(info).findByRole('button', { name: 'Actions for bob' }));
+    const menu = screen.getByRole('menu', { name: 'Actions for bob' });
+    expect(within(menu).getAllByRole('menuitem').map((i) => i.textContent)).toEqual([
+      'Send friend request',
+      'Make admin',
+      'Remove and ban',
+      'Block user',
+    ]);
+  });
+
+  it('INV41_the_member_menu_blocks_a_user_after_a_confirmation_that_lists_the_effects', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom('Member');
+    renderApp(api, '/rooms/r-1');
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+
+    await user.click(await within(info).findByRole('button', { name: 'Actions for bob' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Block user' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Block user' });
+    expect(within(dialog).getByText(/Your friendship ends\./)).toBeInTheDocument();
+    expect(within(dialog).getByText(/frozen/)).toBeInTheDocument();
+    await user.click(within(dialog).getByRole('button', { name: 'Block user' }));
+
+    expect(api.social.ban).toHaveBeenCalledWith('u-bob');
+  });
+
+  it('sends a friend request from the member menu', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom('Member');
+    renderApp(api, '/rooms/r-1');
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+
+    await user.click(await within(info).findByRole('button', { name: 'Actions for bob' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Send friend request' }));
+
+    expect(api.social.sendFriendRequest).toHaveBeenCalledWith({ userId: 'u-bob' });
+    expect(await within(info).findByText('Friend request sent to bob.')).toBeInTheDocument();
+  });
+});

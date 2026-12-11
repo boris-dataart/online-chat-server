@@ -1,13 +1,46 @@
-import { createContext, useContext, useEffect, useMemo, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useMemo, useRef, type ReactNode } from 'react';
 import { useAuth } from '../auth/useAuth';
 import { createActivityThrottle, watchUserActivity } from './activity';
-import { createHubManager, createSignalRConnection, type HubConnectionLike, type HubManager } from './hubClient';
+import {
+  createHubManager,
+  createSignalRConnection,
+  type HubConnectionLike,
+  type HubEventHandler,
+  type HubEventName,
+  type HubManager,
+} from './hubClient';
 
-const RealtimeContext = createContext<HubManager | null>(null);
+export const RealtimeContext = createContext<HubManager | null>(null);
 
-/** The tab's hub manager while signed in; null otherwise. Later slices subscribe through it. */
+/** The tab's hub manager while signed in; null otherwise. */
 export function useRealtime(): HubManager | null {
   return useContext(RealtimeContext);
+}
+
+/** Runs `handler` for every `event` push while mounted. The latest handler is always the one called. */
+export function useHubEvent<K extends HubEventName>(event: K, handler: HubEventHandler<K>) {
+  const manager = useRealtime();
+  const latest = useRef(handler);
+  useEffect(() => {
+    latest.current = handler;
+  });
+  useEffect(() => {
+    if (!manager) return;
+    return manager.subscribe(event, (payload) => latest.current(payload));
+  }, [manager, event]);
+}
+
+/** Runs `listener` after each hub (re)connect, when pushes may have been missed. */
+export function useOnHubConnected(listener: () => void) {
+  const manager = useRealtime();
+  const latest = useRef(listener);
+  useEffect(() => {
+    latest.current = listener;
+  });
+  useEffect(() => {
+    if (!manager) return;
+    return manager.onConnected(() => latest.current());
+  }, [manager]);
 }
 
 interface RealtimeProviderProps {

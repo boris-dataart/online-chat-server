@@ -18,6 +18,8 @@ function fakeConnection() {
       connection.state = HubConnectionState.Disconnected;
     }),
     invoke: vi.fn(async () => undefined),
+    on: vi.fn(),
+    off: vi.fn(),
     onclose: vi.fn(),
     onreconnecting: vi.fn(),
     onreconnected: vi.fn(),

@@ -24,6 +24,9 @@ internal sealed record RoomBanView(Guid UserId, string Username, Guid BannedById
 
 internal sealed record InvitationView(Guid Id, Guid RoomId, string RoomName, Guid InviterId, string InviterUsername, DateTimeOffset CreatedAt);
 
+internal sealed record RoomInvitationView(
+    Guid Id, Guid InviteeId, string InviteeUsername, Guid InviterId, string InviterUsername, DateTimeOffset CreatedAt);
+
 /// <summary>
 /// Room lifecycle, membership, moderation and invitations (spec §2.4). Every membership change runs in one transaction
 /// holding a row lock on the room, which serialises the 1,000-participant check (INV-02) and ban-vs-join races (INV-66).
@@ -550,6 +553,32 @@ internal sealed class RoomsService(
             .ToListAsync(ct);
         var names = await users.FindManyAsync(rows.Select(r => new UserId(r.InviterId)).Distinct().ToArray(), ct);
         return rows.Select(r => new InvitationView(r.Id, r.RoomId, r.Name, r.InviterId, NameOf(names, r.InviterId), r.CreatedAt)).ToList();
+    }
+
+    /// <summary>A room's pending invitations, for its owner and admins (INV-69). Withdrawing stays with the inviter.</summary>
+    public async Task<Result<IReadOnlyList<RoomInvitationView>>> RoomInvitationsAsync(UserId actor, Guid roomId, CancellationToken ct)
+    {
+        var role = await RoleOfAsync(roomId, actor.Value, ct);
+        if (role == RoomRole.None)
+        {
+            return Result.Fail<IReadOnlyList<RoomInvitationView>>(RoomNotFound);
+        }
+
+        if (RoomPolicy.CanModerate(role) is Fail denied)
+        {
+            return Result.Fail<IReadOnlyList<RoomInvitationView>>(denied.Error);
+        }
+
+        var rows = await db.Invitations.AsNoTracking()
+            .Where(i => i.RoomId == roomId)
+            .OrderByDescending(i => i.CreatedAt)
+            .ToListAsync(ct);
+        var names = await users.FindManyAsync(
+            rows.SelectMany(i => new[] { new UserId(i.InviteeId), new UserId(i.InviterId) }).Distinct().ToArray(), ct);
+        IReadOnlyList<RoomInvitationView> view = rows
+            .Select(i => new RoomInvitationView(i.Id, i.InviteeId, NameOf(names, i.InviteeId), i.InviterId, NameOf(names, i.InviterId), i.CreatedAt))
+            .ToList();
+        return Result.Ok(view);
     }
 
     /// <summary>The invitee declines, or the inviter withdraws.</summary>

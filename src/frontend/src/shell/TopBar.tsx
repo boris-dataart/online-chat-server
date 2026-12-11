@@ -19,8 +19,11 @@ export function Logo() {
   );
 }
 
-/** Rooms and contacts screens arrive in later slices; they are shown but not yet active. */
-const upcoming = ['Public Rooms', 'Private Rooms', 'Contacts'] as const;
+const sections = [
+  { label: 'Public Rooms', to: '/rooms' },
+  { label: 'Private Rooms', to: '/rooms/private' },
+  { label: 'Contacts', to: '/contacts' },
+] as const;
 
 type Dialog = 'changePassword' | 'deleteAccount' | null;
 
@@ -47,10 +50,10 @@ export function TopBar() {
     <header className={styles.topbar}>
       <Logo />
       <nav className={styles.nav} aria-label="Main">
-        {upcoming.map((label) => (
-          <button key={label} type="button" className={styles.navItem} aria-disabled="true" title="Not available yet">
+        {sections.map(({ label, to }) => (
+          <NavLink key={to} to={to} end className={styles.navItem}>
             {label}
-          </button>
+          </NavLink>
         ))}
         <NavLink to="/sessions" className={styles.navItem}>
           Sessions

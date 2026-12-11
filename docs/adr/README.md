@@ -21,3 +21,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0014](0014-password-change-and-reset-keep-sessions.md) | Password change and reset do not end sessions (amends the revocation list in 0012) | Accepted |
 | [0015](0015-transactional-outbox.md) | Per-module transactional outbox and consumer inbox for durable events (supersedes the Phase 2 bullet of 0006) | Accepted |
 | [0016](0016-web-client-container.md) | Web client: React SPA in its own nginx container, same-origin reverse proxy, opt-in forwarded headers | Accepted |
+| [0017](0017-web-client-data-freshness.md) | Web client data freshness: hub pushes where they exist, refetch on mutation, focus, reconnect and a 30 s timer elsewhere | Accepted |
