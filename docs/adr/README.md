@@ -29,4 +29,5 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0022](0022-membership-and-contacts-push.md) | Push room-access, invitation and friend-request changes as "re-read" hints (supersedes the no-push part of 0017) | Accepted |
 | [0023](0023-outbox-retention.md) | Retention of processed outbox rows and inbox markers; the inbox outlives the outbox by more than the retry horizon; dead rows are reported, never deleted (supersedes the "processed rows are kept" consequence of 0015) | Accepted |
 | [0024](0024-attachment-claim-binding.md) | Claim, commit, bind: attachment binding survives a crash after the message commit (supersedes the `MessagePosted` part of 0015 and 0013) | Accepted |
+| [0026](0026-auth-rate-limiting.md) | Per-client-IP rate limits on authentication endpoints: own fixed-window limiter on `TimeProvider`, Host middleware after the proxy headers | Accepted |
 | [0027](0027-close-hub-connections-on-session-expiry.md) | Close open hub connections when their session expires: periodic check of open connections' sessions, `IOpenConnectionSessions` (supersedes the last consequence of 0012) | Accepted |

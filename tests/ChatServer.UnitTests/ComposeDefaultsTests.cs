@@ -46,6 +46,33 @@ public sealed partial class ComposeDefaultsTests
     }
 
     [Fact]
+    public void INV98_default_compose_keeps_the_limits_with_defaults_and_only_the_loadtest_override_turns_them_off()
+    {
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+        var env = File.ReadAllText(Path.Combine(RepositoryRoot(), ".env.example"));
+        foreach (var (key, variable, value) in new[]
+        {
+            ("WindowSeconds", "RATE_LIMITING_WINDOW_SECONDS", 60),
+            ("SignIn__PermitLimit", "RATE_LIMITING_SIGN_IN_PERMIT_LIMIT", 300),
+            ("Register__PermitLimit", "RATE_LIMITING_REGISTER_PERMIT_LIMIT", 30),
+            ("PasswordReset__PermitLimit", "RATE_LIMITING_PASSWORD_RESET_PERMIT_LIMIT", 20),
+            ("PasswordChange__PermitLimit", "RATE_LIMITING_PASSWORD_CHANGE_PERMIT_LIMIT", 30),
+            ("AccountDelete__PermitLimit", "RATE_LIMITING_ACCOUNT_DELETE_PERMIT_LIMIT", 10),
+        })
+        {
+            Assert.Contains($"RateLimiting__{key}: ${{{variable}:-{value}}}", compose, StringComparison.Ordinal);
+            Assert.Contains($"\n{variable}={value}\n", env, StringComparison.Ordinal);
+        }
+
+        Assert.DoesNotContain("RateLimiting__Enabled: \"false\"", compose, StringComparison.Ordinal);
+
+        var loadtest = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.loadtest.yml"));
+        Assert.Contains("RateLimiting__Enabled: \"false\"", loadtest, StringComparison.Ordinal);
+        Assert.Contains("\n  chatserver:", loadtest, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n  postgres:", loadtest, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void INV90_web_service_has_a_defaulted_port_and_waits_for_a_healthy_chatserver()
     {
         var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));

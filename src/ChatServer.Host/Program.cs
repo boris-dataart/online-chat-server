@@ -1,6 +1,7 @@
 using ChatServer.Host.Health;
 using ChatServer.Host.Hubs;
 using ChatServer.Host.Infrastructure;
+using ChatServer.Host.Infrastructure.RateLimiting;
 using ChatServer.Host.Realtime;
 using ChatServer.Modules.Attachments;
 using ChatServer.Modules.Identity;
@@ -28,6 +29,7 @@ builder.Services.AddSingleton(_ =>
     return new NpgsqlDataSourceBuilder(connectionString).Build();
 });
 builder.Services.AddScoped<IIntegrationEventPublisher, InProcessIntegrationEventPublisher>();
+builder.Services.AddAuthRateLimiting(configuration);
 
 // --- Modules (each owns one PostgreSQL schema; see docs/adr/0001) ----------------------------
 builder.Services
@@ -64,6 +66,7 @@ if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
 }
 
 app.UseTrustedProxyHeaders();
+app.UseAuthRateLimiting();
 app.UseAuthentication();
 app.UseAuthorization();
 

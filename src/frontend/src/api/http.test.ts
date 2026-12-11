@@ -59,6 +59,20 @@ describe('http client', () => {
     expect((error as ApiError).code).toBe('identity.email_taken');
   });
 
+  it('INV98_a_429_carries_the_retry_after_header_into_the_ApiError', async () => {
+    const response = () =>
+      new Response(JSON.stringify({ status: 429, code: 'rate_limited' }), {
+        status: 429,
+        headers: { 'Content-Type': 'application/problem+json', 'Retry-After': '42' },
+      });
+    const http = createHttpClient(fakeFetch(response));
+
+    const error = (await http.request('/api/identity/sign-in', { method: 'POST', anonymous: true }).catch((e: unknown) => e)) as ApiError;
+
+    expect(error.status).toBe(429);
+    expect(error.retryAfterSeconds).toBe(42);
+  });
+
   it('reports a 401 on a protected call as "session ended", but not on an anonymous one', async () => {
     const listener = vi.fn();
     const http = createHttpClient(fakeFetch(() => new Response(null, { status: 401 })));

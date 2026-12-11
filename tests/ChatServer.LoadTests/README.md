@@ -19,10 +19,13 @@ The page budget (500 ms) is a harness choice, not a spec number: spec §3.2 only
 
 ```bash
 dotnet run --project tests/ChatServer.LoadTests -- --dry-run     # validates options, prints the plan (CI)
-docker compose up --build --wait                                 # the stack the harness targets, on :8080
+docker compose -f docker-compose.yml -f docker-compose.loadtest.yml up --build --wait   # the stack the harness targets, on :8080
 dotnet run --project tests/ChatServer.LoadTests --configuration Release
 dotnet run --project tests/ChatServer.LoadTests --configuration Release -- --scenario RoomFanout --duration-seconds 30
 ```
+
+The override `docker-compose.loadtest.yml` sets `RateLimiting__Enabled=false`. The harness registers and signs in every user from one
+address, which the per-IP limits on authentication endpoints (spec §8.1, ADR-0026) would refuse with 429. Never use it for a deployment.
 
 | Option | Default | Meaning |
 |---|---|---|

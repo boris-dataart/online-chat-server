@@ -18,6 +18,7 @@ public static class ResultHttpExtensions
         NotFoundError => StatusCodes.Status404NotFound,
         ConflictError => StatusCodes.Status409Conflict,
         TooLargeError => StatusCodes.Status413PayloadTooLarge,
+        RateLimitedError => StatusCodes.Status429TooManyRequests,
         UnexpectedError => StatusCodes.Status500InternalServerError,
     };
 
@@ -34,6 +35,12 @@ public static class ResultHttpExtensions
                 detail: t.Message,
                 statusCode: error.ToStatusCode(),
                 extensions: new Dictionary<string, object?>(extensions) { ["limitBytes"] = t.LimitBytes }),
+            RateLimitedError r => new WithRetryAfter(
+                r.RetryAfterSeconds,
+                TypedResults.Problem(
+                    detail: r.Message,
+                    statusCode: error.ToStatusCode(),
+                    extensions: new Dictionary<string, object?>(extensions) { ["retryAfterSeconds"] = r.RetryAfterSeconds })),
             UnauthorizedError or ForbiddenError or NotFoundError or ConflictError or UnexpectedError =>
                 TypedResults.Problem(detail: error.Message, statusCode: error.ToStatusCode(), extensions: extensions),
         };
@@ -44,4 +51,14 @@ public static class ResultHttpExtensions
         Ok<T> ok => onOk(ok.Value),
         Fail fail => fail.Error.ToProblem(),
     };
+
+    /// <summary>Sets <c>Retry-After</c> (RFC 9110 §10.2.3, delay-seconds) and then runs the wrapped result.</summary>
+    private sealed class WithRetryAfter(int seconds, IResult inner) : IResult
+    {
+        public Task ExecuteAsync(HttpContext httpContext)
+        {
+            httpContext.Response.Headers.RetryAfter = seconds.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            return inner.ExecuteAsync(httpContext);
+        }
+    }
 }

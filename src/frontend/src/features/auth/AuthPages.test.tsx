@@ -53,6 +53,20 @@ describe('Sign in', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('Email or password is incorrect.');
   });
 
+  it('INV98_sign_in_says_how_long_to_wait_when_rate_limited', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(null);
+    api.identity.signIn.mockRejectedValue(new ApiError(429, { code: 'rate_limited', retryAfterSeconds: 42 }));
+    renderApp(api, '/sign-in');
+
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.com');
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts, try again in 42 s');
+    expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
+  });
+
   it('validates before calling the server', async () => {
     const user = userEvent.setup();
     const api = createFakeApi(null);
@@ -133,6 +147,31 @@ describe('Forgot and reset password', () => {
 
     expect(await screen.findByText(/If an account exists for that email/)).toBeInTheDocument();
     expect(api.identity.requestPasswordReset).toHaveBeenCalledWith('nobody@example.com');
+  });
+
+  it('INV98_the_reset_request_form_says_how_long_to_wait_when_rate_limited', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(null);
+    api.identity.requestPasswordReset.mockRejectedValue(new ApiError(429, { code: 'rate_limited', retryAfterSeconds: 30 }));
+    renderApp(api, '/forgot-password');
+
+    await user.type(await screen.findByLabelText('Email'), 'nobody@example.com');
+    await user.click(screen.getByRole('button', { name: 'Send reset link' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts, try again in 30 s');
+  });
+
+  it('INV98_the_reset_confirm_form_says_how_long_to_wait_when_rate_limited', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(null);
+    api.identity.confirmPasswordReset.mockRejectedValue(new ApiError(429, { code: 'rate_limited', retryAfterSeconds: 9 }));
+    renderApp(api, '/reset-password?token=tok-123');
+
+    await user.type(await screen.findByLabelText('New password'), 'brand new pw');
+    await user.type(screen.getByLabelText('Confirm new password'), 'brand new pw');
+    await user.click(screen.getByRole('button', { name: 'Set new password' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Too many attempts, try again in 9 s');
   });
 
   it('explains a missing token', async () => {
