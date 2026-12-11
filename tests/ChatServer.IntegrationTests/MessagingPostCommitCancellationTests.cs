@@ -90,6 +90,23 @@ public sealed class MessagingPostCommitCancellationTests(ChatServerFixture fx)
         Assert.Equal(sent.Id, (await World.NextAsync(deleted, Limits.MessageDeliveryBudget)).GetProperty("messageId").GetInt64());
     }
 
+    [Fact]
+    public async Task INV83_mark_read_cancelled_after_commit_still_pushes_ReadMarkerMoved()
+    {
+        using var cts = new CancellationTokenSource();
+        using var factory = CancelAt(cts, publishing: null, pushing: "ReadMarkerMoved");
+        var (alice, bob, dm) = await FriendsWithDmAsync(factory);
+        var sent = await SendOkAsync(alice, dm.Id, "read me");
+        await using var connection = new World(fx, factory).Connect(bob);
+        var moved = Subscribe.To(connection, "ReadMarkerMoved");
+        await connection.StartAsync(Ct);
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(
+            () => bob.Http.PutAsJsonAsync(new Uri($"/api/messaging/conversations/{dm.Id}/read", UriKind.Relative), new { lastReadMessageId = sent.Id }, cts.Token));
+
+        Assert.Equal(sent.Id, (await World.NextAsync(moved, Limits.MessageDeliveryBudget)).GetProperty("lastReadMessageId").GetInt64());
+    }
+
     // --- helpers --------------------------------------------------------------------------------
 
     private WebApplicationFactory<Program> CancelAt(CancellationTokenSource cts, Type? publishing, string? pushing)
@@ -177,8 +194,15 @@ public sealed class MessagingPostCommitCancellationTests(ChatServerFixture fx)
 
     private sealed class CancellingNotifier(IRealtimeNotifier inner, CancellationTokenSource cts, string? on, Microsoft.AspNetCore.Http.IHttpContextAccessor http) : IRealtimeNotifier
     {
-        public Task ToUserAsync(UserId userId, string eventName, object payload, CancellationToken cancellationToken)
-            => inner.ToUserAsync(userId, eventName, payload, cancellationToken);
+        public async Task ToUserAsync(UserId userId, string eventName, object payload, CancellationToken cancellationToken)
+        {
+            if (eventName == on)
+            {
+                await DisconnectAsync(cts, http);
+            }
+
+            await inner.ToUserAsync(userId, eventName, payload, cancellationToken);
+        }
 
         public Task ToUsersAsync(IReadOnlyCollection<UserId> userIds, string eventName, object payload, CancellationToken cancellationToken)
             => inner.ToUsersAsync(userIds, eventName, payload, cancellationToken);

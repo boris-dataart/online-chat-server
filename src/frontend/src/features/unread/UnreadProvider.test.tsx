@@ -250,3 +250,193 @@ describe('reading a chat clears its badge', () => {
     await waitFor(() => expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument());
   });
 });
+
+describe('a read marker that moved elsewhere (ReadMarkerMoved, issue #19)', () => {
+  it('INV83_a_marker_moved_in_another_browser_re_reads_a_room_badge_and_shows_what_the_server_still_counts', async () => {
+    const hub = createFakeHub();
+    const api = setup([roomItem(3)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '3 unread messages' });
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(1));
+
+    api.messaging.unread.mockResolvedValue({ conversations: [roomItem(2)] }); // the other device had only seen the oldest one
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-r-1', lastReadMessageId: 71 }));
+
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(2));
+    expect(await within(sidebar()).findByRole('img', { name: '2 unread messages' })).toBeInTheDocument();
+  });
+
+  it('INV83_a_marker_that_covers_every_message_counted_in_the_room_clears_the_badge_after_the_re_read', async () => {
+    const hub = createFakeHub();
+    const api = setup([roomItem(5)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '5 unread messages' });
+
+    api.messaging.unread.mockResolvedValue({ conversations: [] });
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-r-1', lastReadMessageId: 70 }));
+
+    await waitFor(() => expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument());
+  });
+
+  it('INV83_a_marker_moved_elsewhere_clears_a_personal_chat_badge_that_the_marker_covers_without_a_request', async () => {
+    const hub = createFakeHub();
+    const api = setup([directItem(1)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '1 unread message' });
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(1));
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 60, authorId: 'u-bob' }));
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 60 }));
+
+    await waitFor(() => expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument());
+    expect(api.messaging.unread).toHaveBeenCalledTimes(1);
+  });
+
+  it('INV83_a_marker_older_than_a_message_already_pushed_here_keeps_the_badge_and_asks_the_server', async () => {
+    const hub = createFakeHub();
+    const api = setup([directItem(1)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '1 unread message' });
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(1));
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 61, authorId: 'u-bob' }));
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+
+    api.messaging.unread.mockResolvedValue({ conversations: [directItem(1)] });
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 60 })); // message 61 is still unread
+
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(2));
+    expect(await within(sidebar()).findByRole('img', { name: '1 unread message' })).toBeInTheDocument();
+  });
+
+  it('INV83_a_late_echo_of_an_older_marker_cannot_wipe_a_badge_the_server_still_counts', async () => {
+    const hub = createFakeHub();
+    const api = setup([roomItem(1)]); // message 71 arrived after the marker 70 and a refresh already counted it
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '1 unread message' });
+
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-r-1', lastReadMessageId: 70 })); // the echo of this tab's own mark-read
+
+    await waitFor(() => expect(api.messaging.unread).toHaveBeenCalledTimes(2));
+    expect(within(sidebar()).getByRole('img', { name: '1 unread message' })).toBeInTheDocument();
+  });
+
+  it('INV83_a_refresh_that_was_in_flight_when_a_covering_marker_moved_cannot_bring_the_badge_back', async () => {
+    const hub = createFakeHub();
+    const api = setup([directItem(2)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 60, authorId: 'u-bob' }));
+    await within(sidebar()).findByRole('img', { name: '3 unread messages' });
+
+    let answer: (value: { conversations: UnreadItem[] }) => void = () => {};
+    api.messaging.unread.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 60 }));
+    await waitFor(() => expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument());
+
+    await act(async () => answer({ conversations: [directItem(3)] })); // started before the marker moved
+
+    expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument();
+  });
+
+  it('a marker for a chat with no badge leaves the badges that exist alone', async () => {
+    const hub = createFakeHub();
+    const api = setup([roomItem(2)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-unknown', lastReadMessageId: 5 }));
+
+    expect(within(sidebar()).getByRole('img', { name: '2 unread messages' })).toBeInTheDocument();
+  });
+
+  it('INV83_a_notification_for_a_message_the_marker_already_covers_adds_no_badge', async () => {
+    const hub = createFakeHub();
+    renderApp(setup([]), '/', hub);
+    await ready();
+
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 65 }));
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 65, authorId: 'u-bob' })); // overtaken by the marker
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument();
+
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 66, authorId: 'u-bob' })); // a newer one still counts
+    expect(await within(sidebar()).findByRole('img', { name: '1 unread message' })).toBeInTheDocument();
+  });
+
+  it('INV83_a_marker_does_not_clear_a_badge_whose_count_was_replaced_by_a_refresh_after_the_push', async () => {
+    const hub = createFakeHub();
+    const api = setup([directItem(1)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '1 unread message' });
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 52, authorId: 'u-bob' }));
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+
+    api.messaging.unread.mockResolvedValue({ conversations: [directItem(4)] }); // 53 and 54 were missed while the hub was down
+    act(() => {
+      window.dispatchEvent(new Event('focus'));
+    });
+    await within(sidebar()).findByRole('img', { name: '4 unread messages' });
+    const before = api.messaging.unread.mock.calls.length;
+
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 52 }));
+
+    await waitFor(() => expect(api.messaging.unread.mock.calls.length).toBeGreaterThan(before));
+    expect(within(sidebar()).getByRole('img', { name: '4 unread messages' })).toBeInTheDocument();
+  });
+
+  it('INV83_the_echo_of_a_marker_for_the_chat_open_and_in_front_makes_no_unread_request', async () => {
+    const user = userEvent.setup();
+    const hub = createFakeHub();
+    const api = setup([]);
+    api.messaging.history.mockResolvedValue({
+      messages: [message({ id: 9, conversationId: 'c-direct-u-bob', text: 'newest' })],
+      nextBefore: null,
+    });
+    renderApp(api, '/', hub);
+    await ready();
+    await user.click(await within(sidebar()).findByRole('link', { name: /bob/ }));
+    await screen.findByText('newest');
+    await waitFor(() => expect(api.messaging.markRead).toHaveBeenCalledWith('c-direct-u-bob', 9));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const before = api.messaging.unread.mock.calls.length;
+
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 9 }));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(api.messaging.unread.mock.calls.length).toBe(before);
+    expect(within(sidebar()).queryByRole('img', { name: /unread/ })).not.toBeInTheDocument();
+  });
+
+  it('INV83_a_marker_right_after_a_reconnect_re_reads_instead_of_clearing', async () => {
+    const hub = createFakeHub();
+    const api = setup([directItem(1)]);
+    renderApp(api, '/', hub);
+    await ready();
+    await within(sidebar()).findByRole('img', { name: '1 unread message' });
+    act(() => hub.emit('MessageNotification', { conversationId: 'c-direct-u-bob', messageId: 8, authorId: 'u-bob' }));
+    await within(sidebar()).findByRole('img', { name: '2 unread messages' });
+
+    let answer: (value: { conversations: UnreadItem[] }) => void = () => {};
+    api.messaging.unread.mockReturnValueOnce(new Promise((resolve) => (answer = resolve)));
+    act(() => hub.reconnect()); // message 9 was sent while the hub was down; its push is lost
+    const before = api.messaging.unread.mock.calls.length;
+    api.messaging.unread.mockResolvedValue({ conversations: [directItem(2)] });
+    act(() => hub.emit('ReadMarkerMoved', { conversationId: 'c-direct-u-bob', lastReadMessageId: 8 })); // before the reconnect answer arrived
+
+    await waitFor(() => expect(api.messaging.unread.mock.calls.length).toBeGreaterThan(before));
+    await act(async () => answer({ conversations: [directItem(2)] }));
+    expect(await within(sidebar()).findByRole('img', { name: '2 unread messages' })).toBeInTheDocument();
+  });
+});
