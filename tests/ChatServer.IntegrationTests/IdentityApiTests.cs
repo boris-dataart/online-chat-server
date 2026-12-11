@@ -466,6 +466,27 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
+    [Fact]
+    public async Task A4_a_sign_in_racing_a_password_reset_never_leaves_a_live_session()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        (await Post("/api/identity/password-reset/request", new { email })).Dispose();
+        var token = ResetTokenSentTo(email);
+
+        // Sign-ins with the OLD password run while the reset commits. Whatever order they interleave in, once the
+        // reset is done no session of this user may still be valid: sessions created first are revoked by the reset,
+        // later sign-ins are refused because the password changed.
+        var signIns = Enumerable.Range(0, 25).Select(_ => Task.Run(() => SignInRaw(email, Password, keep: true))).ToList();
+        var reset = Post("/api/identity/password-reset/confirm", new { token, newPassword = "Reset-pass-123" });
+        await Task.WhenAll(signIns.Cast<Task>().Append(reset));
+
+        Assert.Equal(HttpStatusCode.NoContent, (await reset).StatusCode);
+        Assert.Equal(0L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id " +
+            "WHERE u.normalized_username = upper($1) AND s.revoked_at IS NULL", name));
+    }
+
     // --- Account deletion ---------------------------------------------------------------------
 
     [Fact]

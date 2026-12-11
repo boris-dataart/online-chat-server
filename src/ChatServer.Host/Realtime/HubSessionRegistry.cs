@@ -1,4 +1,4 @@
-using System.Collections.Concurrent;
+using Microsoft.Extensions.Logging;
 
 namespace ChatServer.Host.Realtime;
 
@@ -7,7 +7,8 @@ namespace ChatServer.Host.Realtime;
 /// at once (INV-24). Authentication only runs when a connection is established; without this, a revoked or
 /// deleted account's open tab would keep receiving pushes.
 /// </summary>
-internal sealed class HubSessionRegistry(TimeProvider clock)
+/// <remarks>All state changes happen under one lock; aborts run outside it so a slow abort blocks nobody.</remarks>
+internal sealed class HubSessionRegistry(TimeProvider clock, ILogger<HubSessionRegistry>? logger = null)
 {
     /// <summary>
     /// How long a revocation is remembered. It covers a connection that authenticated just before the revoke
@@ -15,62 +16,71 @@ internal sealed class HubSessionRegistry(TimeProvider clock)
     /// </summary>
     public static readonly TimeSpan RevocationMemory = TimeSpan.FromMinutes(5);
 
-    private readonly ConcurrentDictionary<Guid, ConcurrentDictionary<string, Action>> _connections = new();
-    private readonly ConcurrentDictionary<Guid, DateTimeOffset> _revoked = new();
+    private readonly Lock _gate = new();
+    private readonly Dictionary<Guid, Dictionary<string, Action>> _connections = [];
+    private readonly Dictionary<Guid, DateTimeOffset> _revoked = [];
 
     public void Register(Guid sessionId, string connectionId, Action abort)
     {
-        _connections.GetOrAdd(sessionId, _ => new()).TryAdd(connectionId, abort);
-
-        // Re-check after adding: a revoke racing with this call either sees the connection or is seen here.
-        if (WasRevokedRecently(sessionId))
+        bool revoked;
+        lock (_gate)
         {
-            Abort(abort);
+            if (!_connections.TryGetValue(sessionId, out var set))
+            {
+                _connections[sessionId] = set = [];
+            }
+
+            set[connectionId] = abort;
+            revoked = _revoked.TryGetValue(sessionId, out var at) && clock.GetUtcNow() - at <= RevocationMemory;
+        }
+
+        if (revoked)
+        {
+            Abort(sessionId, connectionId, abort);
         }
     }
 
     public void Unregister(Guid sessionId, string connectionId)
     {
-        if (_connections.TryGetValue(sessionId, out var set))
+        lock (_gate)
         {
-            set.TryRemove(connectionId, out _);
-            if (set.IsEmpty)
+            if (_connections.TryGetValue(sessionId, out var set))
             {
-                _connections.TryRemove(new KeyValuePair<Guid, ConcurrentDictionary<string, Action>>(sessionId, set));
+                set.Remove(connectionId);
+                if (set.Count == 0)
+                {
+                    _connections.Remove(sessionId);
+                }
             }
         }
     }
 
     public void Revoke(Guid sessionId)
     {
-        var now = clock.GetUtcNow();
-        _revoked[sessionId] = now;
-        Prune(now);
-
-        if (_connections.TryGetValue(sessionId, out var set))
+        List<(string ConnectionId, Action Abort)> toAbort = [];
+        lock (_gate)
         {
-            foreach (var abort in set.Values)
+            var now = clock.GetUtcNow();
+            _revoked[sessionId] = now;
+            foreach (var (id, at) in _revoked.Where(kv => now - kv.Value > RevocationMemory).ToList())
             {
-                Abort(abort);
+                _revoked.Remove(id);
             }
+
+            if (_connections.TryGetValue(sessionId, out var set))
+            {
+                toAbort = [.. set.Select(kv => (kv.Key, kv.Value))];
+            }
+        }
+
+        // One failing abort must not leave the session's other connections open.
+        foreach (var (connectionId, abort) in toAbort)
+        {
+            Abort(sessionId, connectionId, abort);
         }
     }
 
-    private bool WasRevokedRecently(Guid sessionId)
-        => _revoked.TryGetValue(sessionId, out var at) && clock.GetUtcNow() - at <= RevocationMemory;
-
-    private void Prune(DateTimeOffset now)
-    {
-        foreach (var (id, at) in _revoked)
-        {
-            if (now - at > RevocationMemory)
-            {
-                _revoked.TryRemove(id, out _);
-            }
-        }
-    }
-
-    private static void Abort(Action abort)
+    private void Abort(Guid sessionId, string connectionId, Action abort)
     {
         try
         {
@@ -79,6 +89,10 @@ internal sealed class HubSessionRegistry(TimeProvider clock)
         catch (ObjectDisposedException)
         {
             // The connection already went away.
+        }
+        catch (Exception ex)
+        {
+            logger?.LogWarning(ex, "Could not abort connection {ConnectionId} of revoked session {SessionId}.", connectionId, sessionId);
         }
     }
 }

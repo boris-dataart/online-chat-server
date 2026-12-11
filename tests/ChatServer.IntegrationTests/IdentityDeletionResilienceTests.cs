@@ -86,6 +86,97 @@ public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
         Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM social.friendships WHERE user_low_id = $1 OR user_high_id = $1", user));
     }
 
+    [Fact]
+    public async Task INV25_INV70_cleanup_still_runs_when_the_request_is_cancelled_right_after_the_delete()
+    {
+        var (userId, _) = await RegisterAndSignInAsync();
+        var owned = await SeedRoomAsync(owner: userId);
+        using var cts = new CancellationTokenSource();
+
+        // The decorator cancels the request token the moment the first event is published, i.e. after the commit.
+        using var factory = fx.Factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
+            s.AddScoped<IIntegrationEventPublisher>(sp => new CancellingPublisher(new ChatServer.Host.Infrastructure.InProcessIntegrationEventPublisher(sp), cts))));
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var accounts = scope.ServiceProvider.GetRequiredService<ChatServer.Modules.Identity.Application.AccountService>();
+            await accounts.DeleteAsync(new UserId(userId), Password, cts.Token);
+        }
+
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.users WHERE id = $1", userId));
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM rooms.rooms WHERE id = $1", owned));
+    }
+
+    [Fact]
+    public async Task INV24_a_failing_session_revoked_listener_does_not_fail_sign_out()
+    {
+        var id = Guid.NewGuid().ToString("N")[..12];
+        var email = $"fail-{id}@example.test";
+        using (var client = fx.Factory.CreateClient())
+        {
+            (await client.PostAsJsonAsync("/api/identity/register", new { email, username = "fail" + id, password = Password }, Ct)).Dispose();
+        }
+
+        using var factory = WithFailing<SessionRevoked>();
+        using var signedIn = await factory.CreateClient().PostAsJsonAsync("/api/identity/sign-in", new { email, password = Password, keepSignedIn = true }, Ct);
+        var token = signedIn.Headers.GetValues("Set-Cookie").Single(c => c.StartsWith("chat_session=", StringComparison.Ordinal)).Split(';')[0]["chat_session=".Length..];
+
+        using var client2 = factory.CreateClient();
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/identity/sign-out", UriKind.Relative));
+        request.Headers.Add("Cookie", $"chat_session={token}");
+        using var response = await client2.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        Assert.Equal(1L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id WHERE u.normalized_email = upper($1) AND s.revoked_at IS NOT NULL", email));
+    }
+
+    [Fact]
+    public async Task INV25_social_cleanup_notifies_every_friend_even_if_one_notification_fails()
+    {
+        var user = Guid.CreateVersion7();
+        var friends = new[] { Guid.CreateVersion7(), Guid.CreateVersion7(), Guid.CreateVersion7() };
+        foreach (var f in friends)
+        {
+            var (low, high) = user.CompareTo(f) < 0 ? (user, f) : (f, user);
+            await fx.ExecuteAsync("INSERT INTO social.friendships (user_low_id, user_high_id, created_at) VALUES ($1, $2, now())", low, high);
+        }
+
+        var recorder = new RecordingHandler();
+        using var factory = fx.Factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
+        {
+            s.AddSingleton(recorder);
+            s.AddScoped<IIntegrationEventHandler<FriendshipEnded>, FailingHandler<FriendshipEnded>>();
+            s.AddScoped<IIntegrationEventHandler<FriendshipEnded>>(sp => sp.GetRequiredService<RecordingHandler>());
+        }));
+        await using var scope = factory.Services.CreateAsyncScope();
+        var events = scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>();
+        await Assert.ThrowsAsync<AggregateException>(() => events.PublishAsync(new UserDeleted(new UserId(user)), Ct));
+
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM social.friendships WHERE user_low_id = $1 OR user_high_id = $1", user));
+        Assert.Equal(3, recorder.Seen.Count);
+    }
+
+    private sealed class RecordingHandler : IIntegrationEventHandler<FriendshipEnded>
+    {
+        public System.Collections.Concurrent.ConcurrentBag<FriendshipEnded> Seen { get; } = [];
+
+        public Task HandleAsync(FriendshipEnded integrationEvent, CancellationToken cancellationToken)
+        {
+            Seen.Add(integrationEvent);
+            return Task.CompletedTask;
+        }
+    }
+
+    private sealed class CancellingPublisher(IIntegrationEventPublisher inner, CancellationTokenSource cts) : IIntegrationEventPublisher
+    {
+        public Task PublishAsync<TEvent>(TEvent integrationEvent, CancellationToken cancellationToken)
+            where TEvent : IIntegrationEvent
+        {
+            cts.Cancel();
+            return inner.PublishAsync(integrationEvent, cancellationToken);
+        }
+    }
+
     private WebApplicationFactory<Program> WithFailing<TEvent>()
         where TEvent : IIntegrationEvent
         => fx.Factory.WithWebHostBuilder(b => b.ConfigureServices(s =>

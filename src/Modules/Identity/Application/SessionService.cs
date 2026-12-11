@@ -38,8 +38,21 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
             return invalid;
         }
 
-        var (valid, needsRehash) = hashing.Verify(user.PasswordHash, password);
+        var verifiedHash = user.PasswordHash;
+        var (valid, needsRehash) = hashing.Verify(verifiedHash, password);
         if (!valid)
+        {
+            return invalid;
+        }
+
+        // Lock the user row and make sure the password did not change while we were hashing. A concurrent reset or
+        // change holds this lock while it revokes sessions, so a session created here is either seen and revoked by
+        // it, or never created (A-4).
+        await using var tx = await db.Database.BeginTransactionAsync(ct);
+        var currentHash = await db.Database
+            .SqlQuery<string>($"SELECT password_hash AS \"Value\" FROM identity.users WHERE id = {user.Id} FOR UPDATE")
+            .SingleOrDefaultAsync(ct);
+        if (currentHash != verifiedHash)
         {
             return invalid;
         }
@@ -53,6 +66,7 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
         var session = Session.Start(user.Id, SessionTokens.Hash(token), userAgent, ipAddress, keepSignedIn, clock.GetUtcNow(), Lifetime);
         db.Sessions.Add(session);
         await db.SaveChangesAsync(ct);
+        await tx.CommitAsync(ct);
 
         return Result.Ok(new SignedIn(token, keepSignedIn, session.ExpiresAt));
     }
@@ -61,7 +75,7 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
     public async Task SignOutAsync(UserId userId, SessionId sessionId, CancellationToken ct)
     {
         var revoked = await revocations.RevokeAsync(s => s.Id == sessionId.Value && s.UserId == userId.Value, ct);
-        await revocations.AnnounceAsync(userId, revoked, ct);
+        await revocations.AnnounceAsync(userId, revoked);
     }
 
     public async Task<IReadOnlyList<SessionInfo>> ListAsync(UserId userId, SessionId current, CancellationToken ct)
@@ -77,13 +91,14 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
     /// <summary>Someone else's or an unknown session is 404, so existence does not leak (INV-52).</summary>
     public async Task<Result<Unit>> RevokeAsync(UserId userId, Guid sessionId, CancellationToken ct)
     {
-        var revoked = await revocations.RevokeAsync(s => s.Id == sessionId && s.UserId == userId.Value, ct);
+        var now = clock.GetUtcNow();
+        var revoked = await revocations.RevokeAsync(s => s.Id == sessionId && s.UserId == userId.Value && s.ExpiresAt > now, ct);
         if (revoked.Count == 0)
         {
             return Result.Fail<Unit>(new NotFoundError("identity.session_not_found", "Session not found."));
         }
 
-        await revocations.AnnounceAsync(userId, revoked, ct);
+        await revocations.AnnounceAsync(userId, revoked);
         return Result.Ok();
     }
 }

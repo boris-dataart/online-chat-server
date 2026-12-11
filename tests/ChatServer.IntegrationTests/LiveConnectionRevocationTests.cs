@@ -102,6 +102,21 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
         Assert.Equal(HubConnectionState.Connected, currentHub.Connection.State);
     }
 
+    [Fact]
+    public async Task A4_a_connection_whose_session_has_since_expired_is_still_closed_by_a_reset()
+    {
+        var account = await NewAccountAsync();
+        var token = await SignInAsync(account);
+        await using var hub = await ConnectAsync(token);
+        await fx.ExecuteAsync("UPDATE identity.sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1", account.UserId);
+        (await PostAnonymousAsync("/api/identity/password-reset/request", new { email = account.Email })).Dispose();
+
+        using var confirm = await PostAnonymousAsync("/api/identity/password-reset/confirm", new { token = ResetTokenFor(account.Email), newPassword = "Reset-pass-123" });
+        Assert.Equal(HttpStatusCode.NoContent, confirm.StatusCode);
+
+        await hub.ClosedAsync();
+    }
+
     // --- helpers ----------------------------------------------------------------------------------
 
     private sealed record Account(Guid UserId, string Email);
