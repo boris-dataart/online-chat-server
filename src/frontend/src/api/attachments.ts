@@ -12,7 +12,7 @@ export const AttachmentErrors = {
 
 export interface AttachmentsApi {
   /**
-   * Uploads one file as a private draft (spec §8.4). The returned id goes into `attachmentIds` when the
+   * Uploads one file as a private draft (ADR-0029 §4). The returned id goes into `attachmentIds` when the
    * message is sent. The server needs the optional `comment` field before the file part.
    */
   upload(conversationId: string, file: File, comment: string | null, signal?: AbortSignal): Promise<AttachmentDto>;

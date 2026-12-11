@@ -312,7 +312,7 @@ public sealed class MembershipPushTests(ChatServerFixture fx) : IAsyncLifetime
         var carolAfterUnban = await WatchAsync(carol, "FriendRequestsChanged");
         (await alice.Http.DeleteAsync(new Uri($"/api/social/bans/{carol.Id}", UriKind.Relative), Ct)).EnsureSuccessStatusCode();
         await aliceAfterUnban.NextAsync();
-        await carolAfterUnban.AssertQuietAsync(QuietWindow); // an unban restores nothing for the other user (spec §8.2)
+        await carolAfterUnban.AssertQuietAsync(QuietWindow); // an unban restores nothing for the other user (ADR-0029 §2)
     }
 
     [Fact]

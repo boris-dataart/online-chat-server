@@ -14,7 +14,7 @@ Do not read `docs/spec.md`, `docs/invariants.md` or the ADRs whole. `grep -n` fo
 
 Do not report as new defects:
 - anything already listed under "Known gaps" or "Accepted trade-offs" in `docs/invariants.md` (mention it only if the diff makes it worse);
-- behaviour that spec §8 or an accepted ADR explicitly chooses;
+- behaviour that ADR-0029 or an accepted ADR explicitly chooses;
 - Jabber/XMPP, which is out of scope (ADR-0010).
 
 ## What to check

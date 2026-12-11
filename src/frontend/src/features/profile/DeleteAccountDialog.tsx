@@ -12,7 +12,7 @@ import { Notice } from '../../ui/Notice';
 import { TextField } from '../../ui/TextField';
 
 /**
- * Delete account (spec §2.1.5, §8.1, INV-25). The warning lists what the user loses (rooms, memberships,
+ * Delete account (spec §2.1.5, ADR-0029 §1, INV-25). The warning lists what the user loses (rooms, memberships,
  * contacts, sessions) and what stays (messages elsewhere); the button stays disabled until the password
  * is entered and the consequence is acknowledged.
  */

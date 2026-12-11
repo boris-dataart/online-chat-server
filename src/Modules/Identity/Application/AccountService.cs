@@ -94,7 +94,7 @@ internal sealed class AccountService(
 
     /// <summary>
     /// INV-25: removes the account (sessions and reset tokens cascade in the database, which revokes every session),
-    /// and records <see cref="UserDeleted"/> in the outbox so Rooms and Social clean up (ADR-0006, ADR-0015). Authored messages stay (spec §2.1.5 deletes only owned rooms; §8.1).
+    /// and records <see cref="UserDeleted"/> in the outbox so Rooms and Social clean up (ADR-0006, ADR-0015). Authored messages stay (spec §2.1.5 deletes only owned rooms; ADR-0029 §1).
     /// </summary>
     public async Task<Result<Unit>> DeleteAsync(UserId userId, string? password, CancellationToken ct)
     {
