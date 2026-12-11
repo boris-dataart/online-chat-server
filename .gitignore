@@ -12,6 +12,10 @@ TestResults/
 *.suo
 *.binlog
 
+# --- Web client build output ---
+node_modules/
+src/frontend/dist/
+
 # --- IDEs ---
 .vs/
 .idea/

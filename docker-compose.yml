@@ -1,4 +1,5 @@
 # Single-instance deployment (spec §7): `docker compose up` from the repo root.
+# Open the chat at http://localhost:8081 (web); the API, hub and health probes are also on :8080 (chatserver).
 # Every variable has a default, so no .env file is required; copy .env.example to .env to override.
 
 name: online-chat
@@ -38,6 +39,9 @@ services:
       Attachments__MaxImageBytes: ${ATTACHMENTS_MAX_IMAGE_BYTES:-3145728}
       Presence__AfkThresholdSeconds: ${PRESENCE_AFK_THRESHOLD_SECONDS:-60}
       Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
+      # The web container proxies the browser's requests; trust X-Forwarded-For from it (and only it) so the
+      # Sessions screen shows the browser's IP, not the proxy's (ADR-0016).
+      ForwardedHeaders__TrustedProxy: ${FORWARDED_HEADERS_TRUSTED_PROXY:-web}
     ports:
       - "${CHAT_HTTP_PORT:-8080}:8080"
     volumes:
@@ -49,6 +53,24 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # Web client (ADR-0016): nginx serves the SPA and proxies /api and /hubs to chatserver (one origin).
+  web:
+    build:
+      context: src/frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      chatserver:
+        condition: service_healthy
+    ports:
+      - "${WEB_HTTP_PORT:-8081}:8080"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/"]
+      interval: 10s
+      timeout: 3s
+      retries: 6
+      start_period: 5s
 
 volumes:
   pgdata:

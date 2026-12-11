@@ -1,0 +1,98 @@
+import { describe, expect, it, vi } from 'vitest';
+import { ApiError } from './errors';
+import { createHttpClient, type FetchLike } from './http';
+import { createIdentityApi } from './identity';
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/problem+json' } });
+}
+
+function fakeFetch(response: Response | (() => Response)) {
+  return vi.fn<FetchLike>().mockImplementation(async () => (typeof response === 'function' ? response() : response));
+}
+
+function lastInit(fetchMock: ReturnType<typeof fakeFetch>): RequestInit {
+  const call = fetchMock.mock.calls.at(-1);
+  if (!call) throw new Error('fetch was not called');
+  return call[1] ?? {};
+}
+
+describe('http client', () => {
+  it('sends JSON same-origin with cookies, and returns undefined for an empty 2xx', async () => {
+    const fetchMock = fakeFetch(new Response(null, { status: 204 }));
+    const http = createHttpClient(fetchMock);
+
+    await expect(http.request('/api/x', { method: 'POST', body: { a: 1 } })).resolves.toBeUndefined();
+
+    const init = lastInit(fetchMock);
+    expect(init.method).toBe('POST');
+    expect(init.credentials).toBe('same-origin');
+    expect(init.body).toBe('{"a":1}');
+    expect((init.headers as Record<string, string>)['Content-Type']).toBe('application/json');
+  });
+
+  it('parses a JSON body', async () => {
+    const http = createHttpClient(fakeFetch(json(200, { userId: 'u1' })));
+    await expect(http.request('/api/identity/me')).resolves.toEqual({ userId: 'u1' });
+  });
+
+  it('turns a problem response into an ApiError', async () => {
+    const http = createHttpClient(fakeFetch(json(409, { status: 409, code: 'identity.email_taken' })));
+    const error = await http.request('/api/identity/register', { method: 'POST', anonymous: true }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect((error as ApiError).code).toBe('identity.email_taken');
+  });
+
+  it('reports a 401 on a protected call as "session ended", but not on an anonymous one', async () => {
+    const listener = vi.fn();
+    const http = createHttpClient(fakeFetch(() => new Response(null, { status: 401 })));
+    http.onUnauthorized(listener);
+
+    await http.request('/api/identity/sign-in', { method: 'POST', anonymous: true }).catch(() => undefined);
+    expect(listener).not.toHaveBeenCalled();
+
+    await http.request('/api/identity/sessions').catch(() => undefined);
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
+  it('maps a fetch failure to a network ApiError', async () => {
+    const http = createHttpClient(vi.fn<FetchLike>().mockRejectedValue(new TypeError('Failed to fetch')));
+    const error = (await http.request('/api/identity/me').catch((e: unknown) => e)) as ApiError;
+    expect(error.isNetwork).toBe(true);
+  });
+});
+
+describe('identity api', () => {
+  it('INV27_sign_in_sends_keepSignedIn_as_chosen', async () => {
+    const fetchMock = fakeFetch(() => new Response(null, { status: 200 }));
+    const api = createIdentityApi(createHttpClient(fetchMock));
+
+    await api.signIn({ email: 'a@b.co', password: 'pw-123456', keepSignedIn: true });
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/identity/sign-in', expect.anything());
+    expect(JSON.parse(lastInit(fetchMock).body as string)).toEqual({ email: 'a@b.co', password: 'pw-123456', keepSignedIn: true });
+
+    await api.signIn({ email: 'a@b.co', password: 'pw-123456', keepSignedIn: false });
+    expect(JSON.parse(lastInit(fetchMock).body as string)).toMatchObject({ keepSignedIn: false });
+  });
+
+  it('INV24_sign_out_posts_to_sign_out_and_revoke_targets_one_session', async () => {
+    const fetchMock = fakeFetch(() => new Response(null, { status: 204 }));
+    const api = createIdentityApi(createHttpClient(fetchMock));
+
+    await api.signOut();
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/identity/sign-out', expect.objectContaining({ method: 'POST' }));
+
+    await api.revokeSession('0193d1f0-aaaa-7bbb-8ccc-000000000001');
+    expect(fetchMock).toHaveBeenLastCalledWith(
+      '/api/identity/sessions/0193d1f0-aaaa-7bbb-8ccc-000000000001',
+      expect.objectContaining({ method: 'DELETE' }),
+    );
+  });
+
+  it('deletes the account with the password in a DELETE body', async () => {
+    const fetchMock = fakeFetch(() => new Response(null, { status: 204 }));
+    await createIdentityApi(createHttpClient(fetchMock)).deleteAccount('secret-pass');
+    expect(fetchMock).toHaveBeenLastCalledWith('/api/identity/account', expect.objectContaining({ method: 'DELETE' }));
+    expect(JSON.parse(lastInit(fetchMock).body as string)).toEqual({ password: 'secret-pass' });
+  });
+});

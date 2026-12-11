@@ -7,14 +7,16 @@ C4Container
     Person(user, "Chat user", "One or more browser tabs")
 
     System_Boundary(chat, "Online Chat Server") {
-        Container(web, "Web client", "Browser SPA (future phase)", "Chat layout from spec Appendix A; one SignalR connection per tab.")
+        Container(spa, "Web client (SPA)", "React 19, TypeScript, runs in the browser", "Chat layout from spec Appendix A; one SignalR connection per tab.")
+        Container(web, "web", "nginx 1.30", "Serves the SPA build; reverse-proxies /api and /hubs to ChatServer.Host so the browser sees one origin (ADR-0016).")
         Container(host, "ChatServer.Host", ".NET 11, ASP.NET Core, FastEndpoints, SignalR", "Modular monolith: REST API under /api/{module}, hub at /hubs/chat, /health/live and /health/ready.")
         ContainerDb(db, "PostgreSQL 17", "One database, one schema per module", "identity · social · rooms · messaging · attachments · presence")
         Container(files, "Attachment volume", "Docker named volume 'attachments'", "/var/lib/chatserver/attachments/{yyyy}/{MM}/{uuid}")
     }
 
-    Rel(user, web, "Uses")
-    Rel(web, host, "REST calls; realtime events", "HTTPS, WebSocket")
+    Rel(user, spa, "Uses")
+    Rel(spa, web, "Page and assets; REST calls; realtime events", "HTTP :8081, WebSocket")
+    Rel(web, host, "Proxies /api and /hubs, sets X-Forwarded-For", "HTTP, WebSocket")
     Rel(host, db, "Reads/writes its own schema per module", "Npgsql / EF Core")
     Rel(host, files, "Streams attachment bytes", "Local file system")
 
@@ -23,8 +25,12 @@ C4Container
 
 | Container | Image / build | Persistence | Health |
 |---|---|---|---|
+| `web` | `src/frontend/Dockerfile` (`node:26-alpine` build → `nginxinc/nginx-unprivileged:1.30-alpine`, listens on 8080 inside), published on `${WEB_HTTP_PORT:-8081}` | none | `GET /` |
 | `chatserver` | `src/ChatServer.Host/Dockerfile` (multi-stage `sdk:11.0` → `aspnet:11.0`, non-root `app` user) | `attachments` volume | `/health/ready`: DB reachable and attachment root writable |
 | `postgres` | `postgres:17-alpine` | `pgdata` volume | `pg_isready` |
+
+The browser only talks to `web`; `chatserver` also stays published on `:8080` for the API, probes and load tests.
+With `ForwardedHeaders:TrustedProxy=web` (set by compose), Host takes the client IP from `X-Forwarded-For` on requests that come from the `web` container only (ADR-0016).
 
 There is one instance by design (ADR-0004): no SignalR backplane, and presence is kept in memory (ADR-0008).
 Migrations run at startup, one module schema at a time (ADR-0001).

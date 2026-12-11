@@ -45,6 +45,35 @@ public sealed partial class ComposeDefaultsTests
         Assert.DoesNotContain("chatserver:", text, StringComparison.Ordinal);
     }
 
+    [Fact]
+    public void INV90_web_service_has_a_defaulted_port_and_waits_for_a_healthy_chatserver()
+    {
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+
+        var start = compose.IndexOf("\n  web:", StringComparison.Ordinal);
+        Assert.True(start >= 0, "docker-compose.yml must define the web service (ADR-0016).");
+        var end = compose.IndexOf("\nvolumes:", start, StringComparison.Ordinal);
+        var web = compose[start..(end > start ? end : compose.Length)];
+
+        Assert.Contains("context: src/frontend", web, StringComparison.Ordinal);
+        Assert.Contains("\"${WEB_HTTP_PORT:-8081}:8080\"", web, StringComparison.Ordinal);
+        Assert.Contains("chatserver:", web, StringComparison.Ordinal);
+        Assert.Contains("condition: service_healthy", web, StringComparison.Ordinal);
+        Assert.Contains("healthcheck:", web, StringComparison.Ordinal);
+
+        // Both published ports default to different values, so the stack starts with no .env.
+        Assert.Contains("\"${CHAT_HTTP_PORT:-8080}:8080\"", compose, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void INV90_host_image_does_not_copy_the_web_client_sources()
+    {
+        var ignore = File.ReadAllLines(Path.Combine(RepositoryRoot(), ".dockerignore"));
+
+        // The Host Dockerfile copies src/ wholesale; node_modules would bloat and slow every build.
+        Assert.Contains("src/frontend/", ignore);
+    }
+
     private static string RepositoryRoot()
     {
         for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)

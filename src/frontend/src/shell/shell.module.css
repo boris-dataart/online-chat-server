@@ -1,0 +1,422 @@
+/*
+ * Appendix A layout: top bar, then three columns.
+ *   left   collapsible rooms + contacts sidebar
+ *   centre page header, scrolling content, composer docked at the bottom
+ *   right  room info / members (only on chat views; the column collapses when a page has none)
+ * Every grid and flex child sets min-width: 0 so long names truncate instead of widening the page.
+ */
+.app {
+  display: grid;
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr);
+  height: 100%;
+  min-width: 0;
+}
+
+.body {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* ---- Top bar --------------------------------------------------------------------------- */
+.topbar {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  min-width: 0;
+  padding: 0 var(--space-3);
+  background: var(--surface-panel);
+  border-bottom: var(--line);
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-right: var(--space-4);
+  color: var(--text-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--weight-bold);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.logo:hover {
+  color: var(--text-primary);
+}
+
+.logoMark {
+  display: inline-grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius);
+  background: var(--accent);
+  color: var(--text-on-accent);
+  font-size: var(--text-sm);
+}
+
+.nav {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.navItem {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-3);
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--text-secondary);
+  font-size: var(--text-md);
+  text-decoration: none;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.navItem:hover {
+  color: var(--text-primary);
+  background: var(--surface-hover);
+}
+
+.navItem[aria-current='page'] {
+  color: var(--text-primary);
+  border-bottom-color: var(--accent);
+  font-weight: var(--weight-medium);
+}
+
+.navItem:disabled,
+.navItem[aria-disabled='true'] {
+  color: var(--text-muted);
+  cursor: default;
+  background: none;
+}
+
+.spacer {
+  flex: 1 1 auto;
+  min-width: var(--space-2);
+}
+
+.topbarEnd {
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  flex: none;
+}
+
+.topbarActions {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.menuUser {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.menuUserName {
+  font-weight: var(--weight-bold);
+}
+
+.menuUserEmail {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.topbarLink {
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 0 var(--space-3);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-panel);
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.topbarLink:hover {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.topbarLink[aria-current='page'] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+/* ---- Left sidebar ---------------------------------------------------------------------- */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  width: var(--sidebar-width);
+  min-height: 0;
+  background: var(--surface-panel);
+  border-right: var(--line);
+}
+
+.sidebarCollapsed {
+  width: var(--sidebar-rail-width);
+}
+
+.sidebarHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-bottom: var(--line);
+}
+
+.search {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 28px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  background: var(--surface-panel);
+}
+
+.search:disabled {
+  background: var(--surface-sunken);
+}
+
+.sidebarCollapsed .sidebarHeader {
+  justify-content: center;
+  padding: var(--space-2) 0;
+  border-bottom: none;
+}
+
+.railButton {
+  flex: none;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid var(--border-hairline);
+  border-radius: var(--radius);
+  background: var(--surface-panel);
+  color: var(--text-secondary);
+  cursor: pointer;
+  line-height: 1;
+}
+
+.railButton:hover {
+  background: var(--surface-hover);
+}
+
+.sidebarScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: var(--space-2) 0;
+}
+
+.sectionTitle {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-bold);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.group {
+  margin: 0;
+  padding: 0;
+}
+
+.groupToggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  width: 100%;
+  padding: var(--space-1) var(--space-3);
+  border: none;
+  background: none;
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+  text-align: left;
+  cursor: pointer;
+}
+
+.groupToggle:hover {
+  background: var(--surface-hover);
+}
+
+.caret {
+  display: inline-block;
+  width: 12px;
+  color: var(--text-muted);
+  transition: transform 120ms ease;
+}
+
+.caretOpen {
+  transform: rotate(90deg);
+}
+
+.groupEmpty {
+  padding: var(--space-1) var(--space-3) var(--space-2) calc(var(--space-3) + 16px);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+.sidebarFooter {
+  padding: var(--space-2) var(--space-3);
+  border-top: var(--line);
+}
+
+.sidebarFooter > * {
+  width: 100%;
+}
+
+/* ---- Centre column --------------------------------------------------------------------- */
+.main {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--surface-panel);
+}
+
+.pageHeader {
+  flex: none;
+  min-width: 0;
+  padding: var(--space-3) var(--space-5);
+  border-bottom: var(--line);
+}
+
+.pageTitle {
+  font-size: var(--text-xl);
+  font-weight: var(--weight-bold);
+}
+
+.pageDescription {
+  margin-top: 2px;
+  color: var(--text-secondary);
+  font-style: italic;
+}
+
+.scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow-y: auto;
+  background: var(--surface-app);
+}
+
+.emptyChat {
+  display: grid;
+  place-items: center;
+  height: 100%;
+  padding: var(--space-6);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+/* ---- Composer -------------------------------------------------------------------------- */
+.composer {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3) var(--space-3);
+  border-top: var(--line);
+  background: var(--surface-panel);
+}
+
+.composerTools {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.composerRow {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.composerInput {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 56px;
+  max-height: 200px;
+  padding: var(--space-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  resize: vertical;
+  overflow-wrap: anywhere;
+}
+
+.composerInput:disabled {
+  background: var(--surface-sunken);
+  color: var(--text-muted);
+}
+
+/* ---- Right info panel ------------------------------------------------------------------ */
+.info {
+  display: flex;
+  flex-direction: column;
+  width: var(--info-width);
+  min-height: 0;
+  background: var(--surface-panel);
+  border-left: var(--line);
+  overflow-y: auto;
+}
+
+.infoSection {
+  padding: var(--space-3);
+  border-bottom: var(--line);
+  min-width: 0;
+}
+
+.infoTitle {
+  margin-bottom: var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-bold);
+}
+
+.infoText {
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
+/* ---- Signed-out layout ----------------------------------------------------------------- */
+.publicApp {
+  display: grid;
+  grid-template-rows: var(--topbar-height) minmax(0, 1fr);
+  height: 100%;
+}
+
+.publicMain {
+  overflow-y: auto;
+}
+
+/* ---- Narrow windows: desktop-first, but nothing breaks ----------------------------------- */
+@media (max-width: 1024px) {
+  .info {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .sidebar:not(.sidebarCollapsed) {
+    width: 220px;
+  }
+
+  .logoText {
+    display: none;
+  }
+}

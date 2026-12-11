@@ -12,3 +12,5 @@ tests/
 data/
 **/*.user
 **/.DS_Store
+# The web client is its own image (context src/frontend); keep node_modules out of the Host build.
+src/frontend/
