@@ -50,6 +50,8 @@ public sealed class ChatServerFixture : IAsyncLifetime
             b.UseSetting("RateLimiting:Enabled", "false");
             // Likewise the unused-session sweep: tests seed sessions the sweep would count as unused, and drive it by hand.
             b.UseSetting("Sessions:UnusedSweepEnabled", "false");
+            // And the deleted-user sweep (ADR-0030): tests seed ghost rows on purpose and run one pass by hand.
+            b.UseSetting("DeletedUserSweep:Enabled", "false");
             // Likewise the draft-upload sweep (ADR-0031): DraftUploadSweepTests drives it by hand.
             b.UseSetting("Attachments:DraftSweepEnabled", "false");
             b.ConfigureServices(s => Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, LoopbackRemoteIpStartupFilter>(s));

@@ -1,3 +1,4 @@
+using ChatServer.Modules.Rooms.Domain;
 using ChatServer.Modules.Rooms.Infrastructure.Persistence;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
@@ -22,4 +23,11 @@ internal static class RoomRoles
             .Select(m => m.Role)
             .SingleOrDefaultAsync(ct);
     }
+
+    /// <summary>
+    /// Selects the room row <c>FOR UPDATE</c>: the one lock that serialises the participant limit (INV-02), ban-vs-join (INV-66),
+    /// deletion and the reconciliation sweep (ADR-0030). Returns null when the room does not exist. Needs an open transaction.
+    /// </summary>
+    public static async Task<Room?> LockRoomAsync(this RoomsDbContext db, Guid roomId, CancellationToken ct)
+        => (await db.Rooms.FromSql($"SELECT * FROM rooms.rooms WHERE id = {roomId} FOR UPDATE").AsNoTracking().ToListAsync(ct)).SingleOrDefault();
 }
