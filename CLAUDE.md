@@ -96,7 +96,7 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
    dotnet run --project tests/ChatServer.LoadTests --configuration Release -- --dry-run
    ```
    When the change touches compose, Dockerfile, configuration defaults or schemas, also check INV-90 the way the `compose-smoke` job does: confirm `.env` is absent (move it aside if present), run `docker compose up --build --detach --wait --wait-timeout 180`, probe `/health/ready` and `/api/rooms/_ping` on :8080, confirm the six schemas exist, then `docker compose down --volumes`.
-4. **Audit.** Run the `invariant-auditor` subagent on `git diff main...HEAD`. Fix every concrete defect, then re-run step 3.
+4. **Audit.** Run the `invariant-auditor` and `trap-auditor` subagents on `git diff main...HEAD`. Fix every concrete defect either reports, then re-run step 3.
 5. **Docs.** Update `docs/invariants.md`, `docs/architecture/` and `docs/adr/` as the change requires (see "When changing behaviour"): a new decision gets a new ADR, and an accepted ADR is superseded, never edited. Update "Current phase" below if it changed.
 6. **Commit** cleanly on `feature/<name>`, with the attribution line the session requires.
 7. **Push** the branch to origin and **open a PR targeting `main`** with `gh pr create`. If `gh` is missing or not authenticated, give the user the exact `git push -u origin feature/<name>` and PR steps instead.

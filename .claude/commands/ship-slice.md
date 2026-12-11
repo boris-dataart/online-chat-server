@@ -46,8 +46,8 @@ Everything must pass with 0 warnings before you continue.
 
 ## 5. Audit
 
-- Run the `invariant-auditor` subagent on `git diff main...HEAD`.
-- Fix every concrete defect it reports, then repeat step 4. If you leave a finding unfixed, record it in `docs/invariants.md` "Known gaps" and tell the user.
+- Run the `invariant-auditor` and `trap-auditor` subagents on `git diff main...HEAD`, in parallel (both only read).
+- Fix every concrete defect either reports, then repeat step 4 and run both auditors again on the updated diff. If you leave a finding unfixed, record it in `docs/invariants.md` "Known gaps" and tell the user.
 
 ## 6. Docs
 
@@ -60,4 +60,4 @@ Update `docs/invariants.md` (new or changed rules, enforcing tests, gaps), `docs
 - Open a PR targeting `main` with `gh pr create` (title, summary, the INV-xx list, what was verified, and the PR attribution line the session requires). If `gh` is missing or not authenticated, give the user the exact push and PR steps instead.
 - Never delete a branch on origin. Never merge the PR unless the user asks.
 
-Finish by reporting the PR link, what was verified (and anything not verified), and the auditor's findings.
+Finish by reporting the PR link, what was verified (and anything not verified), and both auditors' findings.
