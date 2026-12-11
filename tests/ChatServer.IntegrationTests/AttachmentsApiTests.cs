@@ -310,8 +310,7 @@ public sealed class AttachmentsApiTests(ChatServerFixture fx)
 
         await using (var scope = spied.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>().PublishAsync(
-                new ConversationDeleted(new ConversationId(conversationId)), TestContext.Current.CancellationToken);
+            await scope.ServiceProvider.PublishFromMessagingAsync(new ConversationDeleted(new ConversationId(conversationId)));
         }
 
         Assert.Equal(keys.Order(), spy.Select(s => s.Key).Order());
@@ -341,8 +340,7 @@ public sealed class AttachmentsApiTests(ChatServerFixture fx)
 
         await using (var scope = failing.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>().PublishAsync(
-                new ConversationDeleted(new ConversationId(conversationId)), TestContext.Current.CancellationToken);
+            await scope.ServiceProvider.PublishFromMessagingAsync(new ConversationDeleted(new ConversationId(conversationId)));
         }
 
         Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM attachments.attachments WHERE conversation_id = $1", conversationId));

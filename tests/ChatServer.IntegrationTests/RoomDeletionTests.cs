@@ -29,8 +29,7 @@ public sealed class RoomDeletionTests(ChatServerFixture fx)
 
         await using (var scope = fx.Factory.Services.CreateAsyncScope())
         {
-            var events = scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>();
-            await events.PublishAsync(new RoomDeleted(new RoomId(roomId)), TestContext.Current.CancellationToken);
+            await scope.ServiceProvider.PublishFromRoomsAsync(new RoomDeleted(new RoomId(roomId)));
         }
 
         Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM messaging.messages WHERE conversation_id = $1", conversationId));

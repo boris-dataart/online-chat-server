@@ -10,7 +10,7 @@ C4Component
         Component(api, "FastEndpoints pipeline", "ASP.NET Core", "Routes /api/{module}/*; session-cookie auth; Result → ProblemDetails")
         Component(hub, "ChatHub", "SignalR", "One connection per tab; groups user:{id}, conversation:{id}")
         Component(notifier, "HubRealtimeNotifier", "IRealtimeNotifier", "The only bridge from modules to SignalR")
-        Component(bus, "In-process event publisher", "IIntegrationEventPublisher", "Sync dispatch after commit; outbox pending")
+        Component(bus, "In-process event publisher", "IIntegrationEventPublisher", "Ephemeral events only; durable events use each module's outbox (ADR-0015)")
         Component(sessions, "HubSessionRegistry", "SessionRevoked handler", "Aborts open connections of a revoked session (ADR-0012)")
         Component(subs, "ConversationSubscriptions", "Host", "Which tabs joined which conversation group (ADR-0013)")
 
@@ -84,11 +84,11 @@ flowchart TB
 
 | Module | Schema | Owns | Provides (Shared contract) | Consumes |
 |---|---|---|---|---|
-| Identity | `identity` | users, sessions, password_reset_tokens | `IUserDirectory`, session auth scheme; publishes `UserDeleted`, `SessionRevoked` | n/a |
-| Social | `social` | friend_requests, friendships, user_bans | `IDirectChatPolicy`, `IPresenceObserverSource` (friends); publishes `UserBanned`, `FriendshipEnded` | `IUserDirectory`, `IPresenceTracker`, `UserDeleted` |
-| Rooms | `rooms` | rooms, room_members, room_bans, room_invitations | `IRoomAccessQuery`, `IPresenceObserverSource` (co-members); publishes `RoomDeleted`, `RoomMemberRemoved` | `IUserDirectory`, `IDirectChatPolicy`, `UserDeleted`, `UserBanned` |
-| Messaging | `messaging` | conversations, messages, read_markers | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessagePosted`, `MessageDeleted` (no consumer yet) | `IRoomAccessQuery`, `IDirectChatPolicy`, `IUserDirectory`, `IAttachmentCatalog`, `IRealtimeNotifier`, `RoomDeleted`, `RoomMemberRemoved`, `UserBanned`, `FriendshipEnded` |
-| Attachments | `attachments` | attachments (+ files on the volume) | `IAttachmentCatalog` | `IConversationAccessQuery`, `ConversationDeleted`, `MessagePosted` |
+| Identity | `identity` | users, sessions, password_reset_tokens, outbox_messages | `IUserDirectory`, session auth scheme; publishes `UserDeleted`, `SessionRevoked` | n/a |
+| Social | `social` | friend_requests, friendships, user_bans, outbox_messages, inbox_messages | `IDirectChatPolicy`, `IPresenceObserverSource` (friends); publishes `UserBanned`, `FriendshipEnded` | `IUserDirectory`, `IPresenceTracker`, `UserDeleted` |
+| Rooms | `rooms` | rooms, room_members, room_bans, room_invitations, outbox_messages, inbox_messages | `IRoomAccessQuery`, `IPresenceObserverSource` (co-members); publishes `RoomDeleted`, `RoomMemberRemoved` | `IUserDirectory`, `IDirectChatPolicy`, `UserDeleted`, `UserBanned` |
+| Messaging | `messaging` | conversations, messages, read_markers, outbox_messages, inbox_messages | `IConversationAccessQuery`; publishes `ConversationDeleted`, `MessagePosted`, `MessageDeleted` (no consumer yet) | `IRoomAccessQuery`, `IDirectChatPolicy`, `IUserDirectory`, `IAttachmentCatalog`, `IRealtimeNotifier`, `RoomDeleted`, `RoomMemberRemoved`, `UserBanned`, `FriendshipEnded` |
+| Attachments | `attachments` | attachments (+ files on the volume), inbox_messages | `IAttachmentCatalog` | `IConversationAccessQuery`, `ConversationDeleted`, `MessagePosted` |
 | Presence | `presence` (reserved, no tables) | in-memory tab map | `IPresenceTracker`; publishes `PresenceChanged` | `IPresenceObserverSource` (implemented by Social and Rooms), `IRealtimeNotifier` |
 | Host | none | hub, `HubSessionRegistry`, `ConversationSubscriptions` | `IRealtimeNotifier`, `IIntegrationEventPublisher` | `IPresenceTracker`, `IConversationAccessQuery`, `SessionRevoked` |
 
@@ -96,4 +96,6 @@ Each Shared contract has exactly one implementation, except `IPresenceObserverSo
 
 ADR-0006 lists the events that existed when it was accepted. This table is the current list; ADR-0012 added `SessionRevoked`, ADR-0013 added `IAttachmentCatalog` and `IPresenceObserverSource`.
 
-**Room deletion (INV-70, INV-54):** Rooms deletes the room and publishes `RoomDeleted`. Messaging then deletes the conversation (its messages cascade) and publishes `ConversationDeleted`. Attachments deletes the rows and commits, and only then deletes the files. Before the conversation row goes, Messaging pushes `ConversationDeleted` to its group and drops every open tab from it (INV-68). Rooms then publishes `RoomMemberRemoved` per member (spec §8.3).
+**Durable and ephemeral events (ADR-0015):** `UserDeleted`, `RoomDeleted`, `RoomMemberRemoved`, `ConversationDeleted`, `UserBanned` and `FriendshipEnded` are written to the publisher's `outbox_messages` in the same transaction as the change, and delivered after the commit or by the background dispatcher (at least once, with backoff). Consumers that change state record an `inbox_messages` marker in their own transaction, so each applies an event once. `PresenceChanged`, `SessionRevoked`, `MessagePosted` and `MessageDeleted` stay in-process.
+
+**Room deletion (INV-70, INV-54):** Rooms deletes the room and writes `RoomDeleted` to its outbox in one transaction. Messaging then, in one transaction, deletes the conversation (its messages cascade) and writes `ConversationDeleted` to its outbox. Attachments deletes the rows and commits, and only then deletes the files. `ConversationDeleted` also has a second Messaging handler that pushes it to the conversation's group and drops every open tab from it (INV-68); it is retried on its own. Rooms then publishes `RoomMemberRemoved` per member (spec §8.3).

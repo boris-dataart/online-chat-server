@@ -60,7 +60,7 @@ These are enforced by `tests/ChatServer.ArchTests` and `IntegrationTests/SchemaI
 
 1. **A module references only `ChatServer.Shared`.** It never references another module or Host.
    - Cross-module reads go through a contract in `Shared/Contracts`.
-   - Cross-module side effects go through an event in `Shared/Events` (ADR-0006).
+   - Cross-module side effects go through an event in `Shared/Events` (ADR-0006). Durable events are written to the publisher's outbox inside its transaction (ADR-0015).
 2. **One schema per module, no cross-schema FKs or queries.** Reference other modules' entities by plain UUID.
    Every entity uses `HasDefaultSchema(ModuleSchemas.<Module>)`. Register the context with `AddModuleDbContext<T>(schema)` (ADR-0001).
 3. **Only `<Module>Module`, options and constants in the module root namespace are public.** Everything else is `internal`.
@@ -78,6 +78,7 @@ These are enforced by `tests/ChatServer.ArchTests` and `IntegrationTests/SchemaI
 - **Access checks fail closed** (INV-52). Use `GetAccessOrDenyAsync`, and treat any unknown as `Denied`.
 - Take spec limits from `ChatServer.Shared.Primitives.Limits`, never a literal. Text size is measured in **UTF-8 bytes**.
 - Use `TimeProvider` (injected), never `DateTime.UtcNow`, in code that tests need to control.
+- **Durable events** (`IDurableIntegrationEvent`): call `ModuleOutbox<TContext>.EnqueueAsync` inside the transaction that changes the data, then `DispatchAsync()` after the commit. Never publish them through `IIntegrationEventPublisher`. A handler that changes state must call `db.TryBeginAsync(eventId, handlerKey, clock, ct)` first inside its own transaction and do nothing when it returns `false` (INV-97).
 - New IDs: `Guid.CreateVersion7()`. Messages use the DB `bigint` identity (ADR-0009).
 - Central Package Management: versions live only in `Directory.Packages.props`.
 
@@ -95,7 +96,7 @@ These are enforced by `tests/ChatServer.ArchTests` and `IntegrationTests/SchemaI
 ## Configuration
 
 - `docker-compose.yml` gives every variable a default. `.env.example` documents the overrides; `.env` is gitignored.
-- ASP.NET keys: `ConnectionStrings:Chat`, `Database:MigrateOnStartup`, `Attachments:RootPath|MaxFileBytes|MaxImageBytes`, `Presence:AfkThresholdSeconds|SweepIntervalMs`.
+- ASP.NET keys: `ConnectionStrings:Chat`, `Database:MigrateOnStartup`, `Attachments:RootPath|MaxFileBytes|MaxImageBytes`, `Presence:AfkThresholdSeconds|SweepIntervalMs`, `Outbox:PollIntervalMs|BatchSize|MaxAttempts|BackoffBaseMs|BackoffMaxMs|JitterFraction|LockTimeoutSeconds|InlineDispatch|BackgroundEnabled`.
   Startup validation rejects limits above the spec.
 
 ## Current phase
@@ -104,6 +105,7 @@ These are enforced by `tests/ChatServer.ArchTests` and `IntegrationTests/SchemaI
 
 **Phase 2:**
 - Done: feature endpoints (registration and sign-in, rooms, messages, uploads and downloads, contacts) and presence fan-out.
-- Open: transactional outbox, runnable load scenarios (they still report `Skipped`).
+- Done: per-module transactional outbox and consumer inbox (ADR-0015).
+- Open: runnable load scenarios (they still report `Skipped`).
 
 **Out of scope until the core is complete:** the web UI and Jabber/XMPP (ADR-0010).

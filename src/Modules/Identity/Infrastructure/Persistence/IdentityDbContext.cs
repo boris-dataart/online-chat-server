@@ -1,5 +1,6 @@
 using ChatServer.Modules.Identity.Domain;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +17,7 @@ internal sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> opti
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(ModuleSchemas.Identity);
+        modelBuilder.AddOutbox();
 
         modelBuilder.Entity<User>(b =>
         {

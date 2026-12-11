@@ -3,6 +3,7 @@ using ChatServer.Modules.Social.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Events;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using Microsoft.EntityFrameworkCore;
@@ -20,13 +21,13 @@ internal sealed record BanView(Guid UserId, string Username, DateTimeOffset Bann
 /// <summary>
 /// Friend requests, friendships and user-to-user bans (spec §2.3). Every mutation of a pair runs in one transaction
 /// under a pair-scoped advisory lock, so an accept can never interleave with a ban (INV-41).
-/// Integration events are published only after the commit (ADR-0006).
+/// Integration events are written to the module outbox inside the same transaction and delivered after the commit (ADR-0015).
 /// </summary>
 internal sealed class SocialService(
     SocialDbContext db,
     IUserDirectory users,
     IPresenceTracker presence,
-    IIntegrationEventPublisher events,
+    ModuleOutbox<SocialDbContext> outbox,
     TimeProvider clock)
 {
     private static Error UserNotFound => new NotFoundError("social.user_not_found", "User not found.");
@@ -174,14 +175,15 @@ internal sealed class SocialService(
         await LockPairAsync(me, other, ct);
         var (low, high) = Friendship.Canonical(me.Value, other.Value);
         var removed = await db.Friendships.Where(f => f.UserLowId == low && f.UserHighId == high).ExecuteDeleteAsync(ct);
-        await tx.CommitAsync(ct);
-
         if (removed == 0)
         {
             return Result.Fail<Unit>(new NotFoundError("social.not_friends", "You are not friends with this user."));
         }
 
-        await events.PublishAsync(new FriendshipEnded(me, other), ct);
+        await outbox.EnqueueAsync(new FriendshipEnded(me, other), ct);
+        await tx.CommitAsync(ct);
+
+        await outbox.DispatchAsync();
         return Result.Ok();
     }
 
@@ -224,19 +226,21 @@ internal sealed class SocialService(
                 .Where(r => (r.FromUserId == banner.Value && r.ToUserId == banned.Value)
                          || (r.FromUserId == banned.Value && r.ToUserId == banner.Value))
                 .ExecuteDeleteAsync(ct);
+
+            if (newlyBanned)
+            {
+                await outbox.EnqueueAsync(new UserBanned(banner, banned), ct);
+            }
+
+            if (friendshipEnded)
+            {
+                await outbox.EnqueueAsync(new FriendshipEnded(banner, banned), ct);
+            }
+
             await tx.CommitAsync(ct);
         }
 
-        if (newlyBanned)
-        {
-            await events.PublishAsync(new UserBanned(banner, banned), ct);
-        }
-
-        if (friendshipEnded)
-        {
-            await events.PublishAsync(new FriendshipEnded(banner, banned), ct);
-        }
-
+        await outbox.DispatchAsync();
         return Result.Ok();
     }
 

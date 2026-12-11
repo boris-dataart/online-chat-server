@@ -7,6 +7,10 @@ using Testcontainers.PostgreSql;
 
 [assembly: AssemblyFixture(typeof(ChatServer.IntegrationTests.ChatServerFixture))]
 
+// Several tests start their own Host on this one database and assert on what its handlers saw. The outbox delivers every due
+// row to whichever Host asks first, so tests that run side by side could take each other's rows. They run one at a time.
+[assembly: CollectionBehavior(CollectionBehavior.CollectionPerAssembly)]
+
 namespace ChatServer.IntegrationTests;
 
 /// <summary>
@@ -35,6 +39,9 @@ public sealed class ChatServerFixture : IAsyncLifetime
             b.UseEnvironment("Testing");
             b.UseSetting("ConnectionStrings:Chat", ConnectionString);
             b.UseSetting("Attachments:RootPath", AttachmentRoot);
+            // Delivery is inline after each commit. The polling loop stays off so tests that assert on pending outbox rows are deterministic;
+            // OutboxTests starts it explicitly.
+            b.UseSetting("Outbox:BackgroundEnabled", "false");
             b.ConfigureServices(s => Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton<Microsoft.AspNetCore.Hosting.IStartupFilter, LoopbackRemoteIpStartupFilter>(s));
         });
 

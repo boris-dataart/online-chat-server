@@ -19,3 +19,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0012](0012-close-hub-connections-on-session-revocation.md) | Close open hub connections when a session is revoked | Accepted |
 | [0013](0013-attachment-linking-and-presence-observers.md) | Attachment linking via read contract + event; presence observer contract | Accepted |
 | [0014](0014-password-change-and-reset-keep-sessions.md) | Password change and reset do not end sessions (amends the revocation list in 0012) | Accepted |
+| [0015](0015-transactional-outbox.md) | Per-module transactional outbox and consumer inbox for durable events (supersedes the Phase 2 bullet of 0006) | Accepted |

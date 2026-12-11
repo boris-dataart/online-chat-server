@@ -1,6 +1,7 @@
 using ChatServer.Modules.Attachments.Infrastructure.Persistence;
 using ChatServer.Modules.Attachments.Infrastructure.Storage;
 using ChatServer.Shared.Events;
+using ChatServer.Shared.Outbox;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 
@@ -13,6 +14,7 @@ namespace ChatServer.Modules.Attachments.Application;
 /// </summary>
 internal sealed partial class ConversationDeletedHandler(
     AttachmentsDbContext db,
+    TimeProvider clock,
     IAttachmentFileStore files,
     ILogger<ConversationDeletedHandler> logger)
     : IIntegrationEventHandler<ConversationDeleted>
@@ -20,13 +22,24 @@ internal sealed partial class ConversationDeletedHandler(
     public async Task HandleAsync(ConversationDeleted integrationEvent, CancellationToken cancellationToken)
     {
         var conversationId = integrationEvent.ConversationId.Value;
-        var keys = await db.Attachments
-            .Where(a => a.ConversationId == conversationId)
-            .Select(a => a.StorageKey)
-            .ToListAsync(cancellationToken);
+        List<string> keys;
 
-        // 1. Database first (single statement, autocommit).
-        await db.Attachments.Where(a => a.ConversationId == conversationId).ExecuteDeleteAsync(cancellationToken);
+        // 1. Database first, in one transaction with the inbox marker (INV-97). A replay finds the marker and skips;
+        //    a failure here rolls both back, so the retry still sees the rows and their keys.
+        await using (var tx = await db.Database.BeginTransactionAsync(cancellationToken))
+        {
+            if (!await db.TryBeginAsync(integrationEvent.EventId, typeof(ConversationDeletedHandler).FullName!, clock, cancellationToken))
+            {
+                return;
+            }
+
+            keys = await db.Attachments
+                .Where(a => a.ConversationId == conversationId)
+                .Select(a => a.StorageKey)
+                .ToListAsync(cancellationToken);
+            await db.Attachments.Where(a => a.ConversationId == conversationId).ExecuteDeleteAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+        }
 
         // 2. Then disk, best effort.
         foreach (var key in keys)

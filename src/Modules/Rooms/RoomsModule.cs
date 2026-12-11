@@ -3,6 +3,7 @@ using ChatServer.Modules.Rooms.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,7 @@ public static class RoomsModule
     public static IServiceCollection AddRoomsModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddModuleDbContext<RoomsDbContext>(ModuleSchemas.Rooms);
+        services.AddModuleOutbox<RoomsDbContext>(configuration);
         services.AddScoped<IRoomAccessQuery, RoomAccessQuery>();
         services.AddScoped<RoomsService>();
         services.AddScoped<IPresenceObserverSource, CoMemberPresenceObserverSource>();

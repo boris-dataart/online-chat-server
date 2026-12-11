@@ -14,14 +14,14 @@ public sealed class IntegrationEventPublisherTests
     public async Task OccurredAt_comes_from_the_injected_clock_and_the_event_keeps_its_type_and_id()
     {
         var (publisher, handler) = Build();
-        var published = new RoomDeleted(new RoomId(Guid.CreateVersion7()));
+        var published = new PresenceChanged(new UserId(Guid.CreateVersion7()), PresenceStatus.Online);
 
         await publisher.PublishAsync(published, TestContext.Current.CancellationToken);
 
         var received = Assert.Single(handler.Received);
         Assert.Equal(Now, received.OccurredAt);
         Assert.Equal(published.EventId, received.EventId);
-        Assert.Equal(published.RoomId, received.RoomId);
+        Assert.Equal(published.UserId, received.UserId);
     }
 
     [Fact]
@@ -30,7 +30,7 @@ public sealed class IntegrationEventPublisherTests
         var (publisher, handler) = Build();
         var earlier = Now.AddMinutes(-5);
 
-        await publisher.PublishAsync(new RoomDeleted(new RoomId(Guid.CreateVersion7())) { OccurredAt = earlier }, TestContext.Current.CancellationToken);
+        await publisher.PublishAsync(new PresenceChanged(new UserId(Guid.CreateVersion7()), PresenceStatus.Online) { OccurredAt = earlier }, TestContext.Current.CancellationToken);
 
         Assert.Equal(earlier, Assert.Single(handler.Received).OccurredAt);
     }
@@ -39,16 +39,16 @@ public sealed class IntegrationEventPublisherTests
     {
         var handler = new RecordingHandler();
         var services = new ServiceCollection()
-            .AddSingleton<IIntegrationEventHandler<RoomDeleted>>(handler)
+            .AddSingleton<IIntegrationEventHandler<PresenceChanged>>(handler)
             .BuildServiceProvider();
         return (new InProcessIntegrationEventPublisher(services, new ManualTimeProvider(Now)), handler);
     }
 
-    private sealed class RecordingHandler : IIntegrationEventHandler<RoomDeleted>
+    private sealed class RecordingHandler : IIntegrationEventHandler<PresenceChanged>
     {
-        public List<RoomDeleted> Received { get; } = [];
+        public List<PresenceChanged> Received { get; } = [];
 
-        public Task HandleAsync(RoomDeleted integrationEvent, CancellationToken cancellationToken)
+        public Task HandleAsync(PresenceChanged integrationEvent, CancellationToken cancellationToken)
         {
             Received.Add(integrationEvent);
             return Task.CompletedTask;

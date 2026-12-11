@@ -8,11 +8,11 @@ public sealed class SchemaIsolationTests(ChatServerFixture fx)
 {
     private static readonly Dictionary<string, string[]> ExpectedTables = new()
     {
-        [ModuleSchemas.Identity] = ["users", "sessions", "password_reset_tokens"],
-        [ModuleSchemas.Social] = ["friend_requests", "friendships", "user_bans"],
-        [ModuleSchemas.Rooms] = ["rooms", "room_members", "room_bans", "room_invitations"],
-        [ModuleSchemas.Messaging] = ["conversations", "messages", "read_markers"],
-        [ModuleSchemas.Attachments] = ["attachments"],
+        [ModuleSchemas.Identity] = ["users", "sessions", "password_reset_tokens", "outbox_messages"],
+        [ModuleSchemas.Social] = ["friend_requests", "friendships", "user_bans", "outbox_messages", "inbox_messages"],
+        [ModuleSchemas.Rooms] = ["rooms", "room_members", "room_bans", "room_invitations", "outbox_messages", "inbox_messages"],
+        [ModuleSchemas.Messaging] = ["conversations", "messages", "read_markers", "outbox_messages", "inbox_messages"],
+        [ModuleSchemas.Attachments] = ["attachments", "inbox_messages"],
         [ModuleSchemas.Presence] = [],
     };
 

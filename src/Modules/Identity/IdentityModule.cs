@@ -3,6 +3,7 @@ using ChatServer.Modules.Identity.Infrastructure.Authentication;
 using ChatServer.Modules.Identity.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Configuration;
@@ -16,6 +17,7 @@ public static class IdentityModule
     public static IServiceCollection AddIdentityModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddModuleDbContext<IdentityDbContext>(ModuleSchemas.Identity);
+        services.AddModuleOutbox<IdentityDbContext>(configuration);
         services.AddScoped<IUserDirectory, UserDirectory>();
 
         services.AddSingleton<PasswordHashing>();

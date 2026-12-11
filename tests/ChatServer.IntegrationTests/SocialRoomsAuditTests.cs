@@ -55,7 +55,7 @@ public sealed class SocialRoomsAuditTests(ChatServerFixture fx)
 
         async Task Run() => await WithScopeAsync(async sp =>
         {
-            await sp.GetRequiredService<IIntegrationEventPublisher>().PublishAsync(new UserDeleted(new UserId(user)), TestContext.Current.CancellationToken);
+            await sp.PublishFromIdentityAsync(new UserDeleted(new UserId(user)));
             return 0;
         });
 
