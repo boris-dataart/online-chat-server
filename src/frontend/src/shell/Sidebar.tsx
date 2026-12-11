@@ -6,7 +6,7 @@ import { PresenceBadge } from '../features/presence/PresenceBadge';
 import { useWatchedPresence } from '../features/presence/PresenceProvider';
 import { CreateRoomDialog } from '../features/rooms/CreateRoomDialog';
 import { useRooms } from '../features/rooms/RoomsProvider';
-import { UnreadBadge } from '../features/unread/UnreadBadge';
+import { UnreadBadge, unreadLabel } from '../features/unread/UnreadBadge';
 import { useUnread } from '../features/unread/UnreadProvider';
 import { Button } from '../ui/Button';
 import { ListStatus } from '../ui/ListStatus';
@@ -42,17 +42,17 @@ interface GroupProps {
   empty: ReactNode;
   /** While a room is open the room lists compact (spec §4.1.1). */
   compact?: boolean;
-  /** Rendered even when the group is folded, so the open room stays visible. */
-  pinned?: ReactNode;
+  /** Rendered instead of the full list while the group is folded: the open chat and every entry with unread messages. */
+  folded?: ReactNode;
   children?: ReactNode;
 }
 
 /**
- * Accordion group. By default open; while `compact` (a room is open) it folds to its header and
- * the pinned item. A manual toggle is remembered separately for each mode, so leaving the room
- * restores whatever the user had chosen outside it.
+ * Accordion group. By default open; while `compact` (a room is open) it folds to its header and the `folded` items.
+ * A manual toggle is remembered separately for each mode, so leaving the room restores whatever the user had chosen
+ * outside it.
  */
-function Group({ title, count, empty, compact = false, pinned, children }: GroupProps) {
+function Group({ title, count, empty, compact = false, folded, children }: GroupProps) {
   const [choice, setChoice] = useState<{ normal?: boolean; compact?: boolean }>({});
   const listId = useId();
   const mode = compact ? 'compact' : 'normal';
@@ -78,7 +78,7 @@ function Group({ title, count, empty, compact = false, pinned, children }: Group
       <div id={listId} hidden={!open}>
         {count === 0 ? empty : children}
       </div>
-      {open ? null : pinned}
+      {open ? null : folded}
     </div>
   );
 }
@@ -128,10 +128,55 @@ export function Sidebar() {
   const visibleFriends = friends.filter((f) => matches(f.username));
   const visibleFormer = former.filter((f) => matches(f.username));
   const compact = activeRoomId !== undefined;
-  const pinned = (list: RoomView[]) => {
-    const active = list.find((r) => r.id === activeRoomId);
-    return active ? <ul className={styles.items}><RoomItem room={active} /></ul> : null;
-  };
+  const activeUserId = directMatch?.params.userId;
+
+  /**
+   * What a folded group still shows: the open chat, and every room or contact with unread messages. The unread
+   * indicator belongs near the name (spec §2.7.1, §4.4), so compaction (§4.1.1) folds away only what has nothing new.
+   */
+  function keptWhenFolded<T>(list: T[], isOpen: (item: T) => boolean, unreadOf: (item: T) => number, render: (item: T) => ReactNode) {
+    const kept = list.filter((item) => isOpen(item) || unreadOf(item) > 0);
+    return kept.length > 0 ? <ul className={styles.items}>{kept.map(render)}</ul> : null;
+  }
+  const foldedRooms = (list: RoomView[]) =>
+    keptWhenFolded(list, (r) => r.id === activeRoomId, (r) => unread.countForRoom(r.id), (r) => <RoomItem key={r.id} room={r} />);
+
+  const friendItem = (friend: (typeof friends)[number]) => (
+    <li key={friend.userId}>
+      <NavLink
+        to={`/direct/${friend.userId}`}
+        className={({ isActive }) => `${styles.item} ${isActive || activeUserId === friend.userId ? styles.itemActive : ''}`}
+        title={friend.username}
+      >
+        <PresenceBadge status={statusOf(friend.userId)} compact />
+        <span className="truncate">{friend.username}</span>
+        <UnreadBadge count={unread.countForUser(friend.userId)} />
+      </NavLink>
+    </li>
+  );
+
+  const formerItem = (contact: (typeof former)[number]) => (
+    <li key={contact.userId}>
+      <NavLink
+        to={`/direct/${contact.userId}`}
+        className={({ isActive }) => `${styles.item} ${isActive || activeUserId === contact.userId ? styles.itemActive : ''}`}
+        title={contact.reason === 'blocked' ? `${contact.username} (blocked, read-only)` : `${contact.username} (read-only)`}
+      >
+        <span className="truncate">{contact.username}</span>
+        {contact.reason === 'blocked' ? <span className={styles.itemMeta}>blocked</span> : null}
+        <UnreadBadge count={unread.countForUser(contact.userId)} />
+      </NavLink>
+    </li>
+  );
+  const foldedContacts = <T extends { userId: string }>(list: T[], render: (item: T) => ReactNode) =>
+    keptWhenFolded(list, (c) => c.userId === activeUserId, (c) => unread.countForUser(c.userId), render);
+
+  // With the list collapsed to a rail no name is visible, so the rail's button carries the total (spec §2.7.1, §4.4).
+  const totalUnread =
+    rooms.reduce((sum, r) => sum + unread.countForRoom(r.id), 0) +
+    friends.reduce((sum, f) => sum + unread.countForUser(f.userId), 0) +
+    former.reduce((sum, c) => sum + unread.countForUser(c.userId), 0);
+  const expandLabel = totalUnread > 0 ? `Expand rooms and contacts, ${unreadLabel(totalUnread)}` : 'Expand rooms and contacts';
 
   function toggle() {
     setCollapsed((value) => {
@@ -158,12 +203,18 @@ export function Sidebar() {
           className={styles.railButton}
           aria-expanded={!collapsed}
           aria-controls={contentId}
-          aria-label={collapsed ? 'Expand rooms and contacts' : 'Collapse rooms and contacts'}
+          aria-label={collapsed ? expandLabel : 'Collapse rooms and contacts'}
           title={collapsed ? 'Expand' : 'Collapse'}
           onClick={toggle}
         >
           {collapsed ? '»' : '«'}
         </button>
+        {collapsed && totalUnread > 0 ? (
+          // Under the button rather than on it, so "100+" never hides the »; the button's name carries the count.
+          <span className={styles.railUnread} aria-hidden="true">
+            <UnreadBadge count={totalUnread} />
+          </span>
+        ) : null}
       </div>
       <div id={contentId} hidden={collapsed} className={styles.sidebarScroll}>
         <h2 className={styles.sectionTitle}>Rooms</h2>
@@ -172,7 +223,7 @@ export function Sidebar() {
           count={publicRooms.length}
           empty={<ListStatus store={roomsStore} className={styles.groupEmpty} empty={needle ? 'No matching rooms.' : 'No public rooms joined yet.'} />}
           compact={compact}
-          pinned={pinned(publicRooms)}
+          folded={foldedRooms(publicRooms)}
         >
           <ul className={styles.items}>
             {publicRooms.map((room) => (
@@ -185,7 +236,7 @@ export function Sidebar() {
           count={privateRooms.length}
           empty={<ListStatus store={roomsStore} className={styles.groupEmpty} empty={needle ? 'No matching rooms.' : 'No private rooms yet.'} />}
           compact={compact}
-          pinned={pinned(privateRooms)}
+          folded={foldedRooms(privateRooms)}
         >
           <ul className={styles.items}>
             {privateRooms.map((room) => (
@@ -203,48 +254,18 @@ export function Sidebar() {
           title="Friends"
           count={visibleFriends.length}
           empty={<ListStatus store={contactsStore} className={styles.groupEmpty} empty={needle ? 'No matching contacts.' : 'No contacts yet.'} />}
+          folded={foldedContacts(visibleFriends, friendItem)}
         >
-          <ul className={styles.items}>
-            {visibleFriends.map((friend) => (
-              <li key={friend.userId}>
-                <NavLink
-                  to={`/direct/${friend.userId}`}
-                  className={({ isActive }) =>
-                    `${styles.item} ${isActive || directMatch?.params.userId === friend.userId ? styles.itemActive : ''}`
-                  }
-                  title={friend.username}
-                >
-                  <PresenceBadge status={statusOf(friend.userId)} compact />
-                  <span className="truncate">{friend.username}</span>
-                  <UnreadBadge count={unread.countForUser(friend.userId)} />
-                </NavLink>
-              </li>
-            ))}
-          </ul>
+          <ul className={styles.items}>{visibleFriends.map(friendItem)}</ul>
         </Group>
         {former.length > 0 ? (
           <Group
             title="Former contacts"
             count={visibleFormer.length}
             empty={<p className={styles.groupEmpty}>No matching contacts.</p>}
+            folded={foldedContacts(visibleFormer, formerItem)}
           >
-            <ul className={styles.items}>
-              {visibleFormer.map((contact) => (
-                <li key={contact.userId}>
-                  <NavLink
-                    to={`/direct/${contact.userId}`}
-                    className={({ isActive }) =>
-                      `${styles.item} ${isActive || directMatch?.params.userId === contact.userId ? styles.itemActive : ''}`
-                    }
-                    title={contact.reason === 'blocked' ? `${contact.username} (blocked, read-only)` : `${contact.username} (read-only)`}
-                  >
-                    <span className="truncate">{contact.username}</span>
-                    {contact.reason === 'blocked' ? <span className={styles.itemMeta}>blocked</span> : null}
-                    <UnreadBadge count={unread.countForUser(contact.userId)} />
-                  </NavLink>
-                </li>
-              ))}
-            </ul>
+            <ul className={styles.items}>{visibleFormer.map(formerItem)}</ul>
           </Group>
         ) : null}
         <NavLink to="/contacts" className={styles.sidebarLink}>
