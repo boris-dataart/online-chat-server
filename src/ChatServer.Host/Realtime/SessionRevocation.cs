@@ -49,7 +49,7 @@ internal static class SessionRevocationExtensions
     {
         services.AddSingleton<HubSessionRegistry>();
         services.AddScoped<IIntegrationEventHandler<SessionRevoked>, SessionRevokedHandler>();
-        services.AddSignalR(o => o.AddFilter<SessionTrackingHubFilter>());
+        services.Configure<HubOptions>(o => o.AddFilter<SessionTrackingHubFilter>()); // Program.cs calls AddSignalR once
         services.AddSingleton<SessionTrackingHubFilter>();
         return services;
     }

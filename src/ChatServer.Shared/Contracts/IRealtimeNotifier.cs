@@ -22,6 +22,12 @@ public interface IRealtimeNotifier
     /// access stops receiving its messages immediately (INV-68).
     /// </summary>
     Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Drops every open tab of every user from the conversation group, for a conversation that no longer exists
+    /// (room deleted, INV-68, INV-70).
+    /// </summary>
+    Task CloseConversationAsync(ConversationId conversationId, CancellationToken cancellationToken);
 }
 
 public static class RealtimeGroups

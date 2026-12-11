@@ -19,10 +19,16 @@ internal sealed class HubRealtimeNotifier(IHubContext<ChatHub> hub, Conversation
     public Task ToConversationAsync(ConversationId conversationId, string eventName, object payload, CancellationToken cancellationToken)
         => hub.Clients.Group(RealtimeGroups.Conversation(conversationId)).SendAsync(eventName, payload, cancellationToken);
 
-    public async Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken)
+    public Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken)
+        => RemoveAsync(conversationId, subscriptions.ConnectionsOf(userId, conversationId), cancellationToken);
+
+    public Task CloseConversationAsync(ConversationId conversationId, CancellationToken cancellationToken)
+        => RemoveAsync(conversationId, subscriptions.ConnectionsIn(conversationId), cancellationToken);
+
+    private async Task RemoveAsync(ConversationId conversationId, IReadOnlyList<string> connectionIds, CancellationToken cancellationToken)
     {
         var group = RealtimeGroups.Conversation(conversationId);
-        foreach (var connectionId in subscriptions.ConnectionsOf(userId, conversationId))
+        foreach (var connectionId in connectionIds)
         {
             // Forget the subscription only after SignalR confirmed the removal, so a failure can be retried.
             await hub.Groups.RemoveFromGroupAsync(connectionId, group, cancellationToken);

@@ -29,8 +29,6 @@ internal sealed class SocialService(
     IIntegrationEventPublisher events,
     TimeProvider clock)
 {
-    private const string DeletedUserName = "Deleted user";
-
     private static Error UserNotFound => new NotFoundError("social.user_not_found", "User not found.");
 
     private static Error RequestNotFound => new NotFoundError("social.request_not_found", "Friend request not found.");
@@ -94,7 +92,7 @@ internal sealed class SocialService(
 
         var names = await users.FindManyAsync(
             rows.SelectMany(r => new[] { new UserId(r.FromUserId), new UserId(r.ToUserId) }).Distinct().ToArray(), ct);
-        string Name(Guid id) => names.TryGetValue(new UserId(id), out var u) ? u.Username : DeletedUserName;
+        string Name(Guid id) => names.TryGetValue(new UserId(id), out var u) ? u.Username : UserSummary.DeletedUserName;
 
         FriendRequestView View(FriendRequest r)
             => new(r.Id, r.FromUserId, Name(r.FromUserId), r.ToUserId, Name(r.ToUserId), r.Message, r.CreatedAt);
@@ -162,14 +160,14 @@ internal sealed class SocialService(
             .Select(f =>
             {
                 var other = new UserId(f.UserLowId == me.Value ? f.UserHighId : f.UserLowId);
-                var name = names.TryGetValue(other, out var u) ? u.Username : DeletedUserName;
+                var name = names.TryGetValue(other, out var u) ? u.Username : UserSummary.DeletedUserName;
                 return new FriendView(other.Value, name, presence.GetStatus(other).ToString(), f.CreatedAt);
             })
             .OrderBy(f => f.Username, StringComparer.OrdinalIgnoreCase)
             .ToList();
     }
 
-    /// <summary>Spec §2.3.4. Without a ban the existing DM becomes read-only (assumption A-2).</summary>
+    /// <summary>Spec §2.3.4. Without a ban the existing DM becomes read-only (spec §2.3.6; §8.2).</summary>
     public async Task<Result<Unit>> RemoveFriendAsync(UserId me, UserId other, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -242,7 +240,7 @@ internal sealed class SocialService(
         return Result.Ok();
     }
 
-    /// <summary>Assumption A-6: lifting a ban does not restore the friendship.</summary>
+    /// <summary>Spec §8.2: lifting a ban does not restore the friendship.</summary>
     public async Task<Result<Unit>> UnbanAsync(UserId banner, UserId banned, CancellationToken ct)
     {
         var removed = await db.UserBans.Where(b => b.BannerId == banner.Value && b.BannedId == banned.Value).ExecuteDeleteAsync(ct);
@@ -258,7 +256,7 @@ internal sealed class SocialService(
         return rows
             .Select(b => new BanView(
                 b.BannedId,
-                names.TryGetValue(new UserId(b.BannedId), out var u) ? u.Username : DeletedUserName,
+                names.TryGetValue(new UserId(b.BannedId), out var u) ? u.Username : UserSummary.DeletedUserName,
                 b.CreatedAt))
             .ToList();
     }

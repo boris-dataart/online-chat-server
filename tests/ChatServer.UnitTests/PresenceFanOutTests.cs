@@ -177,5 +177,8 @@ public sealed class PresenceFanOutTests
 
         public Task RemoveUserFromConversationAsync(ConversationId conversationId, UserId userId, CancellationToken cancellationToken)
             => Task.CompletedTask;
+
+        public Task CloseConversationAsync(ConversationId conversationId, CancellationToken cancellationToken)
+            => Task.CompletedTask;
     }
 }

@@ -7,7 +7,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace ChatServer.IntegrationTests;
 
-/// <summary>Identity slice: registration, sessions, password reset, account deletion (INV-20..28, INV-52, A-1).</summary>
+/// <summary>Identity slice: registration, sessions, password reset, account deletion (INV-20..28, INV-52).</summary>
 public sealed partial class IdentityApiTests(ChatServerFixture fx)
 {
     private const string Password = "S3cret-pass!";
@@ -331,7 +331,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task A4_concurrent_confirmations_of_one_reset_token_succeed_exactly_once()
+    public async Task Concurrent_confirmations_of_one_reset_token_succeed_exactly_once()
     {
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
@@ -346,7 +346,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task A4_concurrent_reset_requests_leave_exactly_one_live_token()
+    public async Task Concurrent_reset_requests_leave_exactly_one_live_token()
     {
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
@@ -362,7 +362,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
     // --- Password change and reset ------------------------------------------------------------
 
     [Fact]
-    public async Task Password_change_keeps_current_session_and_revokes_the_others()
+    public async Task INV24_password_change_leaves_every_session_valid()
     {
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
@@ -377,16 +377,17 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
             new { currentPassword = Password, newPassword = "Brand-new-pass1" });
         Assert.Equal(HttpStatusCode.NoContent, ok.StatusCode);
 
+        // Spec §2.2.4: other sessions stay valid until explicitly logged out or expired.
         using var currentStillValid = await Get("/api/identity/me", current);
-        using var otherRevoked = await Get("/api/identity/me", other);
+        using var otherStillValid = await Get("/api/identity/me", other);
         Assert.Equal(HttpStatusCode.OK, currentStillValid.StatusCode);
-        Assert.Equal(HttpStatusCode.Unauthorized, otherRevoked.StatusCode);
+        Assert.Equal(HttpStatusCode.OK, otherStillValid.StatusCode);
         using var signInNew = await SignInRaw(email, "Brand-new-pass1", keep: false);
         Assert.Equal(HttpStatusCode.OK, signInNew.StatusCode);
     }
 
     [Fact]
-    public async Task Password_reset_round_trip_via_dev_email_sender()
+    public async Task INV24_password_reset_round_trip_leaves_existing_sessions_valid()
     {
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
@@ -404,9 +405,9 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         Assert.Equal(HttpStatusCode.Unauthorized, oldPassword.StatusCode);
         Assert.Equal(HttpStatusCode.OK, newPassword.StatusCode);
 
-        // A-4: a reset revokes every existing session.
-        using var revoked = await Get("/api/identity/me", oldSession);
-        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        // Spec §2.2.4: a reset does not end sessions; only sign-out, revocation or expiry does.
+        using var stillValid = await Get("/api/identity/me", oldSession);
+        Assert.Equal(HttpStatusCode.OK, stillValid.StatusCode);
     }
 
     [Fact]
@@ -466,27 +467,6 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
 
-    [Fact]
-    public async Task A4_a_sign_in_racing_a_password_reset_never_leaves_a_live_session()
-    {
-        var (email, name) = NewIdentity();
-        await RegisterAsync(email, name);
-        (await Post("/api/identity/password-reset/request", new { email })).Dispose();
-        var token = ResetTokenSentTo(email);
-
-        // Sign-ins with the OLD password run while the reset commits. Whatever order they interleave in, once the
-        // reset is done no session of this user may still be valid: sessions created first are revoked by the reset,
-        // later sign-ins are refused because the password changed.
-        var signIns = Enumerable.Range(0, 25).Select(_ => Task.Run(() => SignInRaw(email, Password, keep: true))).ToList();
-        var reset = Post("/api/identity/password-reset/confirm", new { token, newPassword = "Reset-pass-123" });
-        await Task.WhenAll(signIns.Cast<Task>().Append(reset));
-
-        Assert.Equal(HttpStatusCode.NoContent, (await reset).StatusCode);
-        Assert.Equal(0L, await fx.ScalarAsync<long>(
-            "SELECT count(*) FROM identity.sessions s JOIN identity.users u ON u.id = s.user_id " +
-            "WHERE u.normalized_username = upper($1) AND s.revoked_at IS NULL", name));
-    }
-
     // --- Account deletion ---------------------------------------------------------------------
 
     [Fact]
@@ -542,7 +522,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task A1_delete_account_keeps_authored_messages_in_other_rooms_and_dms_and_drops_social_links()
+    public async Task INV25_delete_account_keeps_authored_messages_in_other_rooms_and_dms_and_drops_social_links()
     {
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);

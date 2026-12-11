@@ -11,18 +11,16 @@ namespace ChatServer.Modules.Rooms.Application;
 /// </summary>
 internal sealed class RoomAccessQuery(RoomsDbContext db) : IRoomAccessQuery
 {
-    public async Task<RoomRole> GetRoleAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken)
-    {
-        var banned = await db.Bans.AsNoTracking()
-            .AnyAsync(b => b.RoomId == roomId.Value && b.UserId == userId.Value, cancellationToken);
-        if (banned)
-        {
-            return RoomRole.None;
-        }
+    public Task<RoomRole> GetRoleAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken)
+        => db.CurrentRoleAsync(roomId.Value, userId.Value, cancellationToken);
 
-        return await db.Members.AsNoTracking()
-            .Where(m => m.RoomId == roomId.Value && m.UserId == userId.Value)
-            .Select(m => m.Role)
-            .SingleOrDefaultAsync(cancellationToken);
+    public async Task<IReadOnlyList<RoomId>> GetRoomsOfAsync(UserId userId, CancellationToken cancellationToken)
+    {
+        var user = userId.Value;
+        var ids = await db.Members.AsNoTracking()
+            .Where(m => m.UserId == user && !db.Bans.Any(b => b.RoomId == m.RoomId && b.UserId == user))
+            .Select(m => m.RoomId)
+            .ToListAsync(cancellationToken);
+        return ids.ConvertAll(id => new RoomId(id));
     }
 }

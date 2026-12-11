@@ -9,7 +9,7 @@ namespace ChatServer.Modules.Presence.Application;
 
 /// <summary>
 /// Detects status transitions (including time-based Online → AFK) every <see cref="PresenceOptions.SweepIntervalMs"/>
-/// and publishes <see cref="PresenceChanged"/>. Phase 2 adds the handler that fans out to friends and room co-members.
+/// and publishes <see cref="PresenceChanged"/>. <see cref="PresenceChangedHandler"/> fans it out to friends and room co-members.
 /// </summary>
 internal sealed partial class PresenceSweeper(
     PresenceTracker tracker,

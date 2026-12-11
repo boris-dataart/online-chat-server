@@ -39,6 +39,51 @@ public sealed class RoomsTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV64_room_settings_can_be_changed_only_by_the_owner_and_keep_names_unique()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var admin = await _host.NewUserAsync();
+        using var member = await _host.NewUserAsync();
+        using var outsider = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner);
+        var other = UniqueName("other");
+        await CreateRoomAsync(owner, name: other);
+        await JoinAsync(admin, roomId);
+        await JoinAsync(member, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PutAsync(owner.Client, $"/api/rooms/{roomId}/admins/{admin.Id.Value}"));
+
+        var newName = UniqueName("renamed");
+        var body = new { name = newName, description = "  new text ", visibility = "private" };
+        var saved = await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", body);
+        AssertStatus(HttpStatusCode.OK, saved);
+        var view = await JsonAsync(saved);
+        Assert.Equal(newName, view.GetProperty("name").GetString());
+        Assert.Equal("new text", view.GetProperty("description").GetString());
+        Assert.Equal("Private", view.GetProperty("visibility").GetString());
+        Assert.Equal(3, view.GetProperty("memberCount").GetInt32());
+
+        // Members stay; the room left the public catalog (INV-67) and is hidden from outsiders (INV-52).
+        AssertStatus(HttpStatusCode.OK, await GetAsync(member.Client, $"/api/rooms/{roomId}"));
+        AssertStatus(HttpStatusCode.NotFound, await GetAsync(outsider.Client, $"/api/rooms/{roomId}"));
+        Assert.DoesNotContain((await JsonAsync(await GetAsync(outsider.Client, "/api/rooms"))).GetProperty("items").EnumerateArray(),
+            i => i.GetProperty("id").GetGuid() == roomId);
+
+        AssertStatus(HttpStatusCode.Forbidden, await PutJsonAsync(admin.Client, $"/api/rooms/{roomId}", body));
+        AssertStatus(HttpStatusCode.Forbidden, await PutJsonAsync(member.Client, $"/api/rooms/{roomId}", body));
+        AssertStatus(HttpStatusCode.NotFound, await PutJsonAsync(outsider.Client, $"/api/rooms/{roomId}", body));
+
+        // Taking another room's name (any case) is refused; keeping one's own name with new text is fine.
+        var taken = await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = other.ToUpperInvariant(), visibility = "public" });
+        AssertStatus(HttpStatusCode.Conflict, taken);
+        AssertStatus(HttpStatusCode.OK, await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = newName, visibility = "public" }));
+        AssertStatus(HttpStatusCode.BadRequest, await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = "", visibility = "public" }));
+        AssertStatus(HttpStatusCode.BadRequest, await PutJsonAsync(owner.Client, $"/api/rooms/{roomId}", new { name = newName, visibility = "secret" }));
+    }
+
+    private static async Task<HttpResponseMessage> PutJsonAsync(HttpClient c, string url, object body)
+        => await c.PutAsJsonAsync(new Uri(url, UriKind.Relative), body, TestContext.Current.CancellationToken);
+
+    [Fact]
     public async Task INV60_room_names_are_unique_case_insensitively_and_validated()
     {
         using var owner = await _host.NewUserAsync();
@@ -134,6 +179,33 @@ public sealed class RoomsTests(ChatServerFixture fx)
         Assert.DoesNotContain(after.EnumerateArray(), i => i.GetProperty("roomId").GetGuid() == privateId);
         // Even as a member, the private room is still not listed in the public catalog.
         Assert.Equal(0, (await JsonAsync(await GetAsync(outsider.Client, $"/api/rooms?search=priv-{tag}"))).GetProperty("items").GetArrayLength());
+    }
+
+    [Fact]
+    public async Task INV41_a_user_ban_blocks_room_invitations_both_ways_and_withdraws_pending_ones()
+    {
+        using var a = await _host.NewUserAsync();
+        using var b = await _host.NewUserAsync();
+        var roomOfA = await CreateRoomAsync(a, "private");
+        var roomOfB = await CreateRoomAsync(b, "private");
+        var sharedRoom = await CreateRoomAsync(a);
+        await JoinAsync(b, sharedRoom);
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(a.Client, $"/api/rooms/{roomOfA}/invitations", new { userId = b.Id.Value }));
+
+        AssertStatus(HttpStatusCode.NoContent, await PostAsync(b.Client, "/api/social/bans", new { userId = a.Id.Value }));
+
+        var pending = await JsonAsync(await GetAsync(b.Client, "/api/rooms/invitations"));
+        Assert.DoesNotContain(pending.EnumerateArray(), i => i.GetProperty("roomId").GetGuid() == roomOfA);
+        var fromBanned = await PostAsync(a.Client, $"/api/rooms/{roomOfA}/invitations", new { userId = b.Id.Value });
+        var fromBanner = await PostAsync(b.Client, $"/api/rooms/{roomOfB}/invitations", new { userId = a.Id.Value });
+        AssertStatus(HttpStatusCode.Forbidden, fromBanned);
+        AssertStatus(HttpStatusCode.Forbidden, fromBanner);
+        Assert.Equal("rooms.contact_blocked", await ProblemCodeAsync(fromBanned));
+        Assert.Equal("rooms.contact_blocked", await ProblemCodeAsync(fromBanner));
+
+        // Spec §2.4.8 ties room access to room bans only: a shared membership survives the user ban.
+        var members = await JsonAsync(await GetAsync(a.Client, $"/api/rooms/{sharedRoom}/members"));
+        Assert.Contains(members.EnumerateArray(), m => m.GetProperty("userId").GetGuid() == b.Id.Value);
     }
 
     [Fact]

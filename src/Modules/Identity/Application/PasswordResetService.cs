@@ -13,7 +13,6 @@ namespace ChatServer.Modules.Identity.Application;
 internal sealed class PasswordResetService(
     IdentityDbContext db,
     PasswordHashing hashing,
-    SessionRevocations revocations,
     IEmailSender email,
     TimeProvider clock)
 {
@@ -60,7 +59,7 @@ internal sealed class PasswordResetService(
             ct);
     }
 
-    /// <summary>A successful reset revokes every session of the user (assumption A-4).</summary>
+    /// <summary>Sets the new password. Existing sessions stay valid (spec §2.2.4, INV-24).</summary>
     public async Task<Result<Unit>> ConfirmAsync(string? token, string? newPassword, CancellationToken ct)
     {
         if (!RegistrationRules.Password(newPassword, "newPassword").TryOk(out var cleanPassword, out var error))
@@ -95,10 +94,7 @@ internal sealed class PasswordResetService(
 
         var newHash = hashing.Hash(cleanPassword);
         await db.Users.Where(u => u.Id == record.UserId).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, newHash), ct);
-        var revoked = await revocations.RevokeAsync(s => s.UserId == record.UserId, ct);
         await tx.CommitAsync(ct);
-
-        await revocations.AnnounceAsync(new UserId(record.UserId), revoked);
         return Result.Ok();
     }
 }

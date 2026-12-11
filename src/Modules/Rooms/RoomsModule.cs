@@ -19,6 +19,7 @@ public static class RoomsModule
         services.AddScoped<RoomsService>();
         services.AddScoped<IPresenceObserverSource, CoMemberPresenceObserverSource>();
         services.AddScoped<IIntegrationEventHandler<UserDeleted>, UserDeletedHandler>();
+        services.AddScoped<IIntegrationEventHandler<UserBanned>, UserBannedHandler>();
         return services;
     }
 }

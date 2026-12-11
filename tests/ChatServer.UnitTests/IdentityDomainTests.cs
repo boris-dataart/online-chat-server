@@ -82,7 +82,7 @@ public sealed class IdentityDomainTests
         => Assert.Equal("  pass  word  ", ValueOf(RegistrationRules.Password("  pass  word  ")));
 
     [Fact]
-    public void A1_a_real_username_can_never_equal_the_tombstone_name()
+    public void INV25_a_real_username_can_never_equal_the_tombstone_name()
         => Assert.Equal("identity.invalid_username", CodeOf(RegistrationRules.Username(UserSummary.DeletedUserName)));
 
     // --- User ---------------------------------------------------------------------------
@@ -169,10 +169,10 @@ public sealed class IdentityDomainTests
         Assert.Null(t.UsedAt);
     }
 
-    // --- Tombstone (A-1) ----------------------------------------------------------------------
+    // --- Tombstone (INV-25, spec §2.1.5) ----------------------------------------------------------------------
 
     [Fact]
-    public void A1_tombstone_summary_marks_deleted_author()
+    public void INV25_tombstone_summary_marks_deleted_author()
     {
         var id = UserId.New();
         var t = UserSummary.Tombstone(id);

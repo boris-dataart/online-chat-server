@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
+using ChatServer.Host.Realtime;
 using ChatServer.Shared.Events;
 using Microsoft.AspNetCore.SignalR;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -14,7 +15,7 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
 {
     private readonly World _w = new(fx);
 
-    // --- INV-42 / INV-41 / A-2 -----------------------------------------------------------------
+    // --- INV-42 / INV-41 -----------------------------------------------------------------
 
     [Fact]
     public async Task INV42_direct_chat_can_be_opened_only_between_friends()
@@ -72,7 +73,7 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task A2_unfriending_without_a_ban_also_makes_the_dm_read_only()
+    public async Task INV42_unfriending_without_a_ban_also_makes_the_dm_read_only()
     {
         var alice = await _w.UserAsync();
         var bob = await _w.UserAsync();
@@ -404,6 +405,25 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV83_a_room_the_member_never_opened_still_shows_unread_messages()
+    {
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var conversation = await _w.RoomConversationAsync(owner, roomId);
+        await _w.SendAsync(owner, conversation.Id, "hello room");
+
+        // The member has no read marker and never opened the room (spec §2.7.1).
+        var unread = await UnreadAsync(member);
+        Assert.Equal(1, Assert.Single(unread.Conversations, c => c.ConversationId == conversation.Id).Count);
+
+        // Losing the room means losing the indicator (INV-68).
+        await _w.RemoveRoomMemberAsync(roomId, member);
+        Assert.DoesNotContain((await UnreadAsync(member)).Conversations, c => c.ConversationId == conversation.Id);
+    }
+
+    [Fact]
     public async Task Read_marker_only_moves_forward_and_own_messages_are_never_unread()
     {
         var (alice, bob, dm) = await FriendsWithDmAsync();
@@ -503,6 +523,30 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
         using var send = await _w.SendRawAsync(member, room.Id, "hello?");
         Assert.Equal(HttpStatusCode.NotFound, history.StatusCode);
         Assert.Equal(HttpStatusCode.NotFound, send.StatusCode);
+    }
+
+    [Fact]
+    public async Task INV70_INV68_deleting_a_room_tells_open_tabs_and_drops_them_from_the_conversation_group()
+    {
+        var owner = await _w.UserAsync();
+        var member = await _w.UserAsync();
+        var roomId = await _w.CreateRoomAsync(owner);
+        await _w.AddRoomMemberAsync(roomId, member);
+        var room = await _w.RoomConversationAsync(owner, roomId);
+
+        await using var connection = _w.Connect(member);
+        var deleted = Subscribe.To(connection, "ConversationDeleted");
+        await connection.StartAsync(TestContext.Current.CancellationToken);
+        await connection.InvokeAsync("JoinConversation", room.Id, TestContext.Current.CancellationToken);
+        var subscriptions = fx.Factory.Services.GetRequiredService<ConversationSubscriptions>();
+        Assert.NotEmpty(subscriptions.ConnectionsIn(new ConversationId(room.Id)));
+
+        using var response = await owner.Http.DeleteAsync(new Uri($"/api/rooms/{roomId}", UriKind.Relative), TestContext.Current.CancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        var payload = await World.NextAsync(deleted, Limits.MessageDeliveryBudget);
+        Assert.Equal(room.Id, payload.GetProperty("conversationId").GetGuid());
+        Assert.Empty(subscriptions.ConnectionsIn(new ConversationId(room.Id)));
     }
 
     [Fact]

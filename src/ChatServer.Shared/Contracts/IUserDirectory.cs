@@ -5,10 +5,10 @@ namespace ChatServer.Shared.Contracts;
 /// <summary>Public projection of a user, safe to hand to other modules.</summary>
 public sealed record UserSummary(UserId Id, string Username)
 {
-    /// <summary>Display name for authors whose account no longer exists (assumption A-1).</summary>
+    /// <summary>Display name for authors whose account no longer exists (spec §8.1).</summary>
     public const string DeletedUserName = "Deleted user";
 
-    /// <summary>Stand-in for a deleted author: their messages are kept under this tombstone (A-1).</summary>
+    /// <summary>Stand-in for a deleted author: their messages are kept under this tombstone (spec §8.1).</summary>
     public static UserSummary Tombstone(UserId id) => new(id, DeletedUserName);
 
     public bool IsTombstone => Username == DeletedUserName;

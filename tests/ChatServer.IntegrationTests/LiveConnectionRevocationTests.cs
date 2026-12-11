@@ -70,7 +70,7 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task A4_password_reset_closes_every_open_connection()
+    public async Task INV24_password_reset_does_not_close_open_connections()
     {
         var account = await NewAccountAsync();
         var token = await SignInAsync(account);
@@ -81,11 +81,12 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
         using var confirm = await PostAnonymousAsync("/api/identity/password-reset/confirm", new { token = resetToken, newPassword = "Reset-pass-123" });
         Assert.Equal(HttpStatusCode.NoContent, confirm.StatusCode);
 
-        await hub.ClosedAsync();
+        await Task.Delay(300, Ct);
+        Assert.Equal(HubConnectionState.Connected, hub.Connection.State);
     }
 
     [Fact]
-    public async Task A4_password_change_closes_other_sessions_connections_and_keeps_the_current_one()
+    public async Task INV24_password_change_does_not_close_any_session_connection()
     {
         var account = await NewAccountAsync();
         var current = await SignInAsync(account);
@@ -97,24 +98,9 @@ public sealed class LiveConnectionRevocationTests(ChatServerFixture fx)
             new { currentPassword = Password, newPassword = "Brand-new-pass1" });
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
 
-        await otherHub.ClosedAsync();
         await Task.Delay(300, Ct);
         Assert.Equal(HubConnectionState.Connected, currentHub.Connection.State);
-    }
-
-    [Fact]
-    public async Task A4_a_connection_whose_session_has_since_expired_is_still_closed_by_a_reset()
-    {
-        var account = await NewAccountAsync();
-        var token = await SignInAsync(account);
-        await using var hub = await ConnectAsync(token);
-        await fx.ExecuteAsync("UPDATE identity.sessions SET expires_at = now() - interval '1 second' WHERE user_id = $1", account.UserId);
-        (await PostAnonymousAsync("/api/identity/password-reset/request", new { email = account.Email })).Dispose();
-
-        using var confirm = await PostAnonymousAsync("/api/identity/password-reset/confirm", new { token = ResetTokenFor(account.Email), newPassword = "Reset-pass-123" });
-        Assert.Equal(HttpStatusCode.NoContent, confirm.StatusCode);
-
-        await hub.ClosedAsync();
+        Assert.Equal(HubConnectionState.Connected, otherHub.Connection.State);
     }
 
     // --- helpers ----------------------------------------------------------------------------------

@@ -70,9 +70,12 @@ internal sealed class AccountService(
         return Result.FromNullable(info, new NotFoundError("identity.user_not_found", "Account not found."));
     }
 
-    /// <summary>Keeps the current session and revokes every other one.</summary>
+    /// <summary>
+    /// Spec §2.1.4. Sessions are untouched: they end only by sign-out, by being revoked from the Sessions screen
+    /// or by expiring (spec §2.2.4, INV-24).
+    /// </summary>
     public async Task<Result<Unit>> ChangePasswordAsync(
-        UserId userId, SessionId currentSession, string? currentPassword, string? newPassword, CancellationToken ct)
+        UserId userId, string? currentPassword, string? newPassword, CancellationToken ct)
     {
         if (!RegistrationRules.Password(newPassword, "newPassword").TryOk(out var cleanNew, out var error))
         {
@@ -86,23 +89,13 @@ internal sealed class AccountService(
         }
 
         user.PasswordHash = hashing.Hash(cleanNew);
-
-        // One transaction: never a new password with the old sessions still alive (A-4).
-        IReadOnlyList<Guid> revoked;
-        await using (var tx = await db.Database.BeginTransactionAsync(ct))
-        {
-            await db.SaveChangesAsync(ct);
-            revoked = await revocations.RevokeAsync(s => s.UserId == user.Id && s.Id != currentSession.Value, ct);
-            await tx.CommitAsync(ct);
-        }
-
-        await revocations.AnnounceAsync(userId, revoked);
+        await db.SaveChangesAsync(ct);
         return Result.Ok();
     }
 
     /// <summary>
     /// INV-25: removes the account (sessions and reset tokens cascade in the database, which revokes every session),
-    /// then publishes <see cref="UserDeleted"/> so Rooms and Social clean up (ADR-0006). Authored messages stay (A-1).
+    /// then publishes <see cref="UserDeleted"/> so Rooms and Social clean up (ADR-0006). Authored messages stay (spec §2.1.5 deletes only owned rooms; §8.1).
     /// </summary>
     public async Task<Result<Unit>> DeleteAsync(UserId userId, string? password, CancellationToken ct)
     {
