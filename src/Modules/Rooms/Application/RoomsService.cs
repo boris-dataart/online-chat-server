@@ -68,7 +68,7 @@ internal sealed class RoomsService(
             return Result.Fail<RoomView>(new ValidationError("rooms.visibility_invalid", "Visibility must be public or private."));
         }
 
-        // The owner must still exist: this narrows the owner-less room race with account deletion (known gap, INV-25).
+        // The owner must still exist: this narrows the owner-less room race with account deletion; the deleted-user sweep closes it (ADR-0030, INV-25).
         if (await users.FindByIdAsync(owner, ct) is null)
         {
             return Result.Fail<RoomView>(new UnauthorizedError("rooms.owner_not_found", "The account no longer exists."));
@@ -266,26 +266,64 @@ internal sealed class RoomsService(
                 return Result.Fail<Unit>(denied.Error);
             }
 
-            memberIds = await db.Members.Where(m => m.RoomId == roomId).Select(m => m.UserId).ToListAsync(ct);
-            inviteeIds = await db.Invitations.Where(i => i.RoomId == roomId).Select(i => i.InviteeId).ToListAsync(ct);
-            await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct); // memberships, bans, invitations cascade
-
-            // Same transaction as the delete (INV-95): the purge (INV-70) cannot be lost, and RoomDeleted is first in
-            // delivery order so a failing per-member handler can never hold it back (spec §8.3).
-            await outbox.EnqueueAsync(new RoomDeleted(new RoomId(roomId)), ct);
-            foreach (var id in memberIds)
-            {
-                await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), new UserId(id), actor, Banned: false), ct);
-            }
-
+            (memberIds, inviteeIds) = await DeleteLockedRoomAsync(roomId, actor, ct);
             await tx.CommitAsync(ct);
         }
 
+        await AfterRoomDeletedAsync(roomId, memberIds, inviteeIds);
+        return Result.Ok();
+    }
+
+    /// <summary>
+    /// Reconciliation (ADR-0030): deletes a room whose owner's account no longer exists, through the same delete as
+    /// <see cref="DeleteAsync"/> (INV-25, INV-70): <see cref="RoomDeleted"/> is enqueued in the same transaction, so messages and
+    /// files are purged downstream. The owner is re-read under the room lock, so a room is never deleted on a stale read; a failing
+    /// directory throws and nothing is deleted. Returns false when the room is gone already or its owner exists.
+    /// </summary>
+    internal async Task<bool> DeleteOwnerlessAsync(Guid roomId, CancellationToken ct)
+    {
+        List<Guid> memberIds;
+        List<Guid> inviteeIds;
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
+        {
+            var room = await LockRoomAsync(roomId, ct);
+            if (room is null || await users.FindByIdAsync(new UserId(room.OwnerId), ct) is not null)
+            {
+                return false;
+            }
+
+            (memberIds, inviteeIds) = await DeleteLockedRoomAsync(roomId, removedBy: null, ct);
+            await tx.CommitAsync(ct);
+        }
+
+        await AfterRoomDeletedAsync(roomId, memberIds, inviteeIds);
+        return true;
+    }
+
+    /// <summary>The delete itself, inside the caller's transaction and under the room lock. Returns who must be told.</summary>
+    private async Task<(List<Guid> MemberIds, List<Guid> InviteeIds)> DeleteLockedRoomAsync(Guid roomId, UserId? removedBy, CancellationToken ct)
+    {
+        var memberIds = await db.Members.Where(m => m.RoomId == roomId).Select(m => m.UserId).ToListAsync(ct);
+        var inviteeIds = await db.Invitations.Where(i => i.RoomId == roomId).Select(i => i.InviteeId).ToListAsync(ct);
+        await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct); // memberships, bans, invitations cascade
+
+        // Same transaction as the delete (INV-95): the purge (INV-70) cannot be lost, and RoomDeleted is first in
+        // delivery order so a failing per-member handler can never hold it back (spec §8.3).
+        await outbox.EnqueueAsync(new RoomDeleted(new RoomId(roomId)), ct);
+        foreach (var id in memberIds)
+        {
+            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), new UserId(id), removedBy, Banned: false), ct);
+        }
+
+        return (memberIds, inviteeIds);
+    }
+
+    private async Task AfterRoomDeletedAsync(Guid roomId, List<Guid> memberIds, List<Guid> inviteeIds)
+    {
         // Dispatch first: it cuts the members' live subscriptions (INV-68) and must not wait behind a slow push.
         await outbox.DispatchAsync();
         await pushes.AccessChangedAsync(roomId, memberIds, includeAdmins: false); // the room no longer exists: members only
         await pushes.InvitationsChangedAsync(roomId, inviteeIds, includeAdmins: false);
-        return Result.Ok();
     }
 
     // ---- membership -----------------------------------------------------------------------
@@ -299,7 +337,7 @@ internal sealed class RoomsService(
             return Result.Fail<Unit>(RoomNotFound);
         }
 
-        // Re-check under the lock so a join racing an account deletion is less likely to leave a ghost member.
+        // Re-check under the lock so a join racing an account deletion is less likely to leave a ghost member; the deleted-user sweep removes one that still slips through (ADR-0030).
         if (await users.FindByIdAsync(me, ct) is null)
         {
             return Result.Fail<Unit>(new UnauthorizedError("rooms.account_not_found", "The account no longer exists."));
@@ -643,6 +681,5 @@ internal sealed class RoomsService(
     private Task<RoomRole> RoleOfAsync(Guid roomId, Guid userId, CancellationToken ct)
         => db.CurrentRoleAsync(roomId, userId, ct);
 
-    private async Task<Room?> LockRoomAsync(Guid roomId, CancellationToken ct)
-        => (await db.Rooms.FromSql($"SELECT * FROM rooms.rooms WHERE id = {roomId} FOR UPDATE").AsNoTracking().ToListAsync(ct)).SingleOrDefault();
+    private Task<Room?> LockRoomAsync(Guid roomId, CancellationToken ct) => db.LockRoomAsync(roomId, ct);
 }

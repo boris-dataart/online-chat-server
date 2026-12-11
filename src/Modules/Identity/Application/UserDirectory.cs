@@ -38,4 +38,20 @@ internal sealed class UserDirectory(IdentityDbContext db) : IUserDirectory
             .ToListAsync(cancellationToken);
         return rows.ToDictionary(r => r.Id);
     }
+
+    public async Task<IReadOnlySet<UserId>> FindExistingIdsAsync(
+        IReadOnlyCollection<UserId> ids, CancellationToken cancellationToken)
+    {
+        if (ids.Count == 0)
+        {
+            return new HashSet<UserId>();
+        }
+
+        var raw = ids.Select(i => i.Value).ToArray();
+        var found = await db.Users.AsNoTracking()
+            .Where(u => raw.Contains(u.Id))
+            .Select(u => u.Id)
+            .ToListAsync(cancellationToken);
+        return found.Select(id => new UserId(id)).ToHashSet();
+    }
 }

@@ -23,4 +23,10 @@ public interface IUserDirectory
 
     /// <summary>Batch lookup; ids that do not exist (e.g. deleted accounts) are simply absent from the result.</summary>
     Task<IReadOnlyDictionary<UserId, UserSummary>> FindManyAsync(IReadOnlyCollection<UserId> ids, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Which of <paramref name="ids"/> still exist: ids only, so a reconciliation sweep (ADR-0030) can tell a deleted account
+    /// from a live one without loading profiles. A failed read throws; callers must treat that as "unknown" and remove nothing.
+    /// </summary>
+    Task<IReadOnlySet<UserId>> FindExistingIdsAsync(IReadOnlyCollection<UserId> ids, CancellationToken cancellationToken);
 }
