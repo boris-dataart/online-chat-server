@@ -41,7 +41,7 @@ internal sealed class Attachment
     /// <summary>
     /// The send that holds this draft while its message is being committed (ADR-0024). Cleared when the message is bound or
     /// the send gives up. A claim past <see cref="ClaimExpiresAt"/> no longer protects the draft. Always null once
-    /// <see cref="MessageId"/> is set. The draft sweep skips claimed rows until the claim ran out before its cutoff (ADR-0031, <see cref="DraftRetention"/>).
+    /// <see cref="MessageId"/> is set. An unsent draft, claimed or not, is never deleted by age (INV-101, ADR-0035).
     /// </summary>
     public Guid? ClaimToken { get; set; }
 

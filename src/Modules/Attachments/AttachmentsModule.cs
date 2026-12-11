@@ -30,7 +30,7 @@ public static class AttachmentsModule
         services.AddScoped<IAttachmentCatalog, AttachmentCatalog>();
         services.AddScoped<IIntegrationEventHandler<MessageAttachmentsClaimed>, MessageAttachmentsClaimedHandler>();
         services.AddScoped<IIntegrationEventHandler<ConversationDeleted>, ConversationDeletedHandler>();
-        services.AddHostedService<DraftUploadSweeper>(); // unsent drafts expire (ADR-0031)
+        // No background deletion: an upload, sent or not, is removed only with its room's conversation (spec §5, INV-101, ADR-0035).
         return services;
     }
 }
