@@ -14,7 +14,8 @@ internal sealed record SessionInfo(
     Guid Id, string? UserAgent, string? IpAddress, DateTimeOffset CreatedAt, DateTimeOffset LastSeenAt, bool IsPersistent, bool IsCurrent);
 
 /// <summary>Sign-in, sign-out and the Sessions screen (spec §2.1.3, §2.2.4, ADR-0005).</summary>
-internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashing, SessionRevocations revocations, TimeProvider clock)
+internal sealed class SessionService(
+    IdentityDbContext db, PasswordHashing hashing, SessionRevocations revocations, SignInBrake brake, TimeProvider clock)
 {
     /// <summary>Absolute lifetime. There is no inactivity timeout (INV-26).</summary>
     public static readonly TimeSpan Lifetime = TimeSpan.FromDays(30);
@@ -31,6 +32,17 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
         }
 
         var normalized = Domain.User.Normalize(email);
+
+        // ADR-0039, INV-102: the per-account brake, keyed on the email whether or not it is registered. It sits before the lookup, so a
+        // refusal costs the same for a known and an unknown address, and it charges the attempt up front, so parallel guesses are cut off too.
+        if (brake.Admit(normalized) is { } retryAfterSeconds)
+        {
+            return Result.Fail<SignedIn>(new RateLimitedError(
+                "identity.sign_in_throttled",
+                $"Too many failed sign-in attempts for this account. Try again in {retryAfterSeconds} s, or reset the password.",
+                retryAfterSeconds));
+        }
+
         var user = await db.Users.SingleOrDefaultAsync(u => u.NormalizedEmail == normalized, ct);
         if (user is null)
         {
@@ -66,6 +78,8 @@ internal sealed class SessionService(IdentityDbContext db, PasswordHashing hashi
         db.Sessions.Add(session);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        brake.Clear(normalized); // the right password ends the account's back-off
 
         return Result.Ok(new SignedIn(token, keepSignedIn, session.ExpiresAt));
     }

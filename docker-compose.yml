@@ -69,6 +69,12 @@ services:
       RateLimiting__PasswordReset__PermitLimit: ${RATE_LIMITING_PASSWORD_RESET_PERMIT_LIMIT:-20}
       RateLimiting__PasswordChange__PermitLimit: ${RATE_LIMITING_PASSWORD_CHANGE_PERMIT_LIMIT:-30}
       RateLimiting__AccountDelete__PermitLimit: ${RATE_LIMITING_ACCOUNT_DELETE_PERMIT_LIMIT:-10}
+      # Per-account back-off on failed sign-ins, whatever the client address (ADR-0039, INV-102): a brake, not a hard lockout (a reset clears it; a guesser who hits every expiry keeps the owner out until then). The first
+      # FREE_FAILURES attempts are not delayed, then the wait doubles from BASE_DELAY_SECONDS up to MAX_DELAY_SECONDS (WINDOW_SECONDS >= MAX).
+      SignInBrake__FreeFailures: ${SIGN_IN_BRAKE_FREE_FAILURES:-5}
+      SignInBrake__BaseDelaySeconds: ${SIGN_IN_BRAKE_BASE_DELAY_SECONDS:-2}
+      SignInBrake__MaxDelaySeconds: ${SIGN_IN_BRAKE_MAX_DELAY_SECONDS:-300}
+      SignInBrake__WindowSeconds: ${SIGN_IN_BRAKE_WINDOW_SECONDS:-900}
     ports:
       - "${CHAT_HTTP_PORT:-8080}:8080"
     volumes:

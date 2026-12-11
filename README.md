@@ -108,7 +108,7 @@ The realtime hub accepts browser connections only from the origin in `HUB_ALLOWE
 
 Sign-in, register, password reset, password change and account delete are limited per client IP (`RateLimiting:*`, defaults in `docker-compose.yml`, documented in `.env.example`). The request over the limit gets `429` with `Retry-After`.
 
-On Docker Desktop all browsers share the gateway address, so the budgets are shared too and the defaults are generous. There is no per-account lockout.
+On Docker Desktop all browsers share the gateway address, so the budgets are shared too and the defaults are generous. Failed sign-ins are also slowed per account, whatever the client address: after 5 failures each further attempt waits twice as long as the last, up to 5 minutes (`SignInBrake:*`, ADR-0039). It is a brake, not a hard lockout: a correct password or a password reset ends it, but an attacker who guesses at every expiry can keep the owner waiting until they reset the password.
 
 </details>
 

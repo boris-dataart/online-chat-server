@@ -67,6 +67,20 @@ describe('Sign in', () => {
     expect(screen.getByRole('button', { name: 'Sign in' })).toBeEnabled();
   });
 
+  it('INV102_sign_in_throttle_points_to_password_reset', async () => {
+    const user = userEvent.setup();
+    const api = createFakeApi(null);
+    api.identity.signIn.mockRejectedValue(new ApiError(429, { code: 'identity.sign_in_throttled', retryAfterSeconds: 120 }));
+    renderApp(api, '/sign-in');
+
+    await user.type(await screen.findByLabelText('Email'), 'alice@example.com');
+    await user.type(screen.getByLabelText('Password'), 'correct horse');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('try again in 120 s or reset your password');
+    expect(screen.getByRole('link', { name: 'Forgot password?' })).toBeVisible();
+  });
+
   it('validates before calling the server', async () => {
     const user = userEvent.setup();
     const api = createFakeApi(null);
