@@ -30,6 +30,7 @@ public static class AttachmentsModule
         services.AddScoped<IAttachmentCatalog, AttachmentCatalog>();
         services.AddScoped<IIntegrationEventHandler<MessageAttachmentsClaimed>, MessageAttachmentsClaimedHandler>();
         services.AddScoped<IIntegrationEventHandler<ConversationDeleted>, ConversationDeletedHandler>();
+        services.AddHostedService<DraftUploadSweeper>(); // unsent drafts expire (ADR-0031)
         return services;
     }
 }

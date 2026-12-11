@@ -308,10 +308,5 @@ internal sealed class SocialService(
         return new PairState(banned, friends, outgoing, incoming);
     }
 
-    private Task<int> LockPairAsync(UserId a, UserId b, CancellationToken ct)
-    {
-        var (low, high) = Friendship.Canonical(a.Value, b.Value);
-        var key = $"social:{low:N}:{high:N}";
-        return db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
-    }
+    private Task<int> LockPairAsync(UserId a, UserId b, CancellationToken ct) => db.LockPairAsync(a.Value, b.Value, ct);
 }
