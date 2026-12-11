@@ -17,10 +17,25 @@ public sealed class AttachmentStorageOptions
     public long MaxFileBytes { get; set; } = Limits.MaxFileBytes;
 
     public long MaxImageBytes { get; set; } = Limits.MaxImageBytes;
+
+    /// <summary>A draft not attached to a message within this many hours is deleted (ADR-0031; spec §8.4 sets no retention). Default 24.</summary>
+    public int DraftRetentionHours { get; set; } = 24;
+
+    /// <summary>How often the draft sweep runs.</summary>
+    public int DraftSweepIntervalMinutes { get; set; } = 15;
+
+    /// <summary>Run the polling loop. Tests that drive the sweep by hand switch it off.</summary>
+    public bool DraftSweepEnabled { get; set; } = true;
 }
 
 internal sealed class AttachmentStorageOptionsValidator : IValidateOptions<AttachmentStorageOptions>
 {
+    /// <summary>One year. Beyond it the window is a typo, and a huge value would overflow the cutoff arithmetic.</summary>
+    internal const int MaxDraftRetentionHours = 8760;
+
+    /// <summary>One day. A <see cref="PeriodicTimer"/> refuses periods past about 49 days, which would stop the host.</summary>
+    internal const int MaxDraftSweepIntervalMinutes = 1440;
+
     public ValidateOptionsResult Validate(string? name, AttachmentStorageOptions options)
     {
         var failures = new List<string>();
@@ -38,6 +53,16 @@ internal sealed class AttachmentStorageOptionsValidator : IValidateOptions<Attac
         if (options.MaxImageBytes is <= 0 or > Limits.MaxImageBytes)
         {
             failures.Add($"{AttachmentStorageOptions.SectionName}:MaxImageBytes must be in 1..{Limits.MaxImageBytes}.");
+        }
+
+        if (options.DraftRetentionHours is < 1 or > MaxDraftRetentionHours)
+        {
+            failures.Add($"{AttachmentStorageOptions.SectionName}:DraftRetentionHours must be in 1..{MaxDraftRetentionHours}.");
+        }
+
+        if (options.DraftSweepIntervalMinutes is < 1 or > MaxDraftSweepIntervalMinutes)
+        {
+            failures.Add($"{AttachmentStorageOptions.SectionName}:DraftSweepIntervalMinutes must be in 1..{MaxDraftSweepIntervalMinutes}.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
