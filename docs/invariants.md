@@ -6,6 +6,7 @@ and where it is enforced. Details the spec leaves open are written into spec §8
 
 **Enforcement legend:** **DB**: PostgreSQL constraint or index · **Domain**: module code ·
 **Unit / Arch / Int / Load**: `ChatServer.UnitTests` / `ArchTests` / `IntegrationTests` / `LoadTests` ·
+**Web**: Vitest tests in `src/frontend` (`npm test`); they check what the UI sends and shows, never instead of a server-side check ·
 *Phase 2*: rule is recorded now and its enforcement lands with the feature.
 
 ## Capacity and performance (spec §1, §3.1, §3.2)
@@ -43,7 +44,7 @@ Notes on what these numbers mean:
 |---|---|---|---|
 | INV-10 | Message text is **≤ 3 KB = 3,072 bytes of UTF-8** (bytes, not characters). | §2.5.2 | DB `ck_messages_text_max_bytes` (Int `INV10_*`); `MessageText.Validate` (Unit/Int `INV10_*`) |
 | INV-11 | Image attachments are **≤ 3 MB** (3,145,728 bytes). | §3.4 | DB `ck_attachments_size_by_kind` (Int); options validator (Unit) |
-| INV-12 | File attachments are **≤ 20 MB** (20,971,520 bytes). The request body is capped at 21 MB. | §3.4 | DB `ck_attachments_size_by_kind` (Int `INV11_INV12_*`); options validator and `CappedStream` (Unit `INV12_*`); upload endpoint and Kestrel limit answer 413 (Int `INV12_*`) |
+| INV-12 | File attachments are **≤ 20 MB** (20,971,520 bytes). The request body is capped at 21 MB. | §3.4 | DB `ck_attachments_size_by_kind` (Int `INV11_INV12_*`); options validator and `CappedStream` (Unit `INV12_*`); upload endpoint and Kestrel limit answer 413 (Int `INV12_*`); the web proxy's `client_max_body_size` equals `MaxUploadRequestBytes` (Unit `INV12_nginx_body_limit_matches_MaxUploadRequestBytes`) |
 
 Limits are checked on the server and never trusted from the client. Configuration may lower a limit but never raise it past the spec.
 
@@ -55,18 +56,18 @@ Limits are checked on the server and never trusted from the client. Configuratio
 | INV-21 | Username is unique (case-insensitive). | §2.1.2 | DB unique `normalized_username` (Int `INV21_*`) |
 | INV-22 | Username is **immutable** after registration. | §2.1.2 | Domain: `User.Username` is init-only (Unit `INV22_*`) |
 | INV-23 | Passwords are stored only as salted hashes. | §2.1.4 | `PasswordHashing` (ASP.NET Core `PasswordHasher`); Unit `INV23_*`, Int `INV23_*` |
-| INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. **Changing or resetting a password ends no session.** A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005, ADR-0014); Int `INV24_*` (sign-out, revoke, password change, password reset). Open hub connections are closed when a session is revoked: Identity publishes `SessionRevoked`, Host's `SessionRevokedHandler` aborts that session's connections via `HubSessionRegistry` (Unit `INV24_*`, Int `LiveConnectionRevocationTests`); a password change or reset leaves them open (Int `INV24_*`). |
+| INV-24 | Sign-out revokes **only the current browser's session**. Other sessions stay valid until revoked from the Sessions screen or expired. **Changing or resetting a password ends no session.** A revoked session is rejected on its next request. | §2.1.3, §2.2.4, §5 | Server-side sessions (ADR-0005, ADR-0014); Int `INV24_*` (sign-out, revoke, password change, password reset). Open hub connections are closed when a session is revoked: Identity publishes `SessionRevoked`, Host's `SessionRevokedHandler` aborts that session's connections via `HubSessionRegistry` (Unit `INV24_*`, Int `LiveConnectionRevocationTests`); a password change or reset leaves them open (Int `INV24_*`). Web: Sign out and the Sessions screen's current row call `POST /sign-out`, other rows revoke only their own session, and a tab whose session was revoked elsewhere returns to sign-in (Web `INV24_*`). |
 | INV-25 | **Delete account:** the account is removed. Rooms **owned** by the user are deleted along with all their messages and files (INV-70). The user's membership in other rooms is removed, and all their sessions are revoked. | §2.1.5 | `AccountService.DeleteAsync` → `UserDeleted` → Rooms/Social `UserDeletedHandler` (Int `INV25_INV70_*`, `INV25_INV70_INV54_*`, `INV25_delete_account_keeps_authored_messages_*`, Unit `INV25_*`). `UserDeleted` is written to the Identity outbox in the delete's transaction (INV-95), so a handler failure or a crash cannot lose the cleanup: the request succeeds and the dispatcher retries (INV-96; Int `INV25_INV70_a_deleted_account_cleanup_survives_a_crash_*`). |
 | INV-26 | No automatic logout due to inactivity. | §3.5 | Sessions have an absolute expiry only (Unit `INV26_*`, Int `INV26_*`) |
-| INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent`, cookie `Expires` set only when persistent (Int `INV27_*`) |
-| INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `GET /api/identity/sessions`, `DELETE /api/identity/sessions/{id}` (Int `INV28_*`, `INV52_*`) |
+| INV-27 | Login persists across browser close and reopen ("Keep me signed in" → persistent cookie). | §2.1.3, §3.5 | `sessions.is_persistent`, cookie `Expires` set only when persistent (Int `INV27_*`); the sign-in form sends the checkbox as `keepSignedIn` (Web `INV27_*`) |
+| INV-28 | Users can list their active sessions (browser/IP) and revoke any of them. | §2.2.4 | `GET /api/identity/sessions`, `DELETE /api/identity/sessions/{id}` (Int `INV28_*`, `INV52_*`). Behind the web container's proxy the IP comes from `X-Forwarded-For`, trusted only on requests from `ForwardedHeaders:TrustedProxy` (ADR-0016; Int `INV28_session_ip_uses_forwarded_for_from_the_trusted_proxy`, `INV28_the_trusted_proxy_can_be_named_by_host`, `INV28_forwarded_for_is_ignored_when_no_proxy_is_trusted`, `INV28_forwarded_for_from_an_untrusted_address_is_ignored`, `INV28_only_the_nearest_hop_is_trusted`). Sessions screen (Web `INV28_*`) |
 
 ## Presence (spec §2.2)
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
 | INV-30 | **Online** if at least one open tab had interaction within the last minute. | §2.2.2, §2.2.3 | `PresenceTracker` (Unit `INV30_*`) |
-| INV-31 | **AFK** only when **every** open tab has been idle for **more than 1 minute** (exactly 60 s idle is still online). | §2.2.2, §2.2.3 | `PresenceTracker` (Unit `INV31_*`); `PresenceOptionsValidator` rejects `Presence:AfkThresholdSeconds` above 60 (Unit `INV31_afk_threshold_cannot_exceed_spec`) |
+| INV-31 | **AFK** only when **every** open tab has been idle for **more than 1 minute** (exactly 60 s idle is still online). | §2.2.2, §2.2.3 | `PresenceTracker` (Unit `INV31_*`); `PresenceOptionsValidator` rejects `Presence:AfkThresholdSeconds` above 60 (Unit `INV31_afk_threshold_cannot_exceed_spec`). The web client reports input at once when the last report is older than 20 s, otherwise 250 ms after the input pauses (continuous input is reported once per 20 s window), so the server's last activity is never earlier and at most 250 ms later than the real last input; that is all the client adds to the AFK flip budget (INV-04). Input while the hub is connecting or reconnecting is sent once it is connected. This relies on `AfkThresholdSeconds` being well above 20 s (Known gaps) (Web `INV31_*`) |
 | INV-32 | **Offline** only when no tabs (connections) remain. | §2.2.3, §5 | `PresenceTracker` (Unit `INV32_*`, Int hub lifecycle) |
 
 ## Contacts and personal messages (spec §2.3)
@@ -117,7 +118,7 @@ Limits are checked on the server and never trusted from the client. Configuratio
 
 | ID | Rule | Spec | Enforced by |
 |---|---|---|---|
-| INV-90 | `docker compose up` in the repo root builds and runs the whole system **with no `.env` present**. | §7 | Every compose variable has a `${VAR:-default}`, and the default `postgres` service has no `ports:` key, so a host Postgres on 5432 cannot block it (Unit `INV90_*`; `docker-compose.db-port.yml` is the opt-in for psql/IDE); CI job `compose-smoke` starts the stack with no `.env` |
+| INV-90 | `docker compose up` in the repo root builds and runs the whole system **with no `.env` present**. | §7 | Every compose variable has a `${VAR:-default}`, and the default `postgres` service has no `ports:` key, so a host Postgres on 5432 cannot block it (Unit `INV90_*`; `docker-compose.db-port.yml` is the opt-in for psql/IDE). The `web` service (ADR-0016) builds from `src/frontend` with a defaulted port and waits for a healthy `chatserver`; the Host image ignores `src/frontend/` (Unit `INV90_web_service_*`, `INV90_host_image_*`). CI job `compose-smoke` starts the stack with no `.env` and probes both `:8080` and the UI on `:8081` (page, SPA fallback, `/api` and the hub negotiate through the proxy) |
 
 ## Cross-module delivery (ADR-0015)
 
@@ -137,7 +138,11 @@ Recorded so they are not mistaken for guarantees. Each needs its own change.
 - **Sessions that expire naturally** are not pushed out of an open hub connection: expiry is checked when a connection is made, not while it stays open. Revocation (sign-out, revoke from the Sessions screen, account deletion) does close open connections.
 - **No rate limiting or lockout** on sign-in, password change, account delete or reset request.
 - **A stolen session survives a password change or reset.** Spec §2.2.4 keeps sessions valid until the user logs them out or they expire, so the user must revoke it on the Sessions screen (ADR-0014).
-- **Client IP behind a proxy.** The session IP is `RemoteIpAddress`; Host configures no forwarded-headers handling, so behind a reverse proxy the Sessions screen shows the proxy's address.
+- **AFK threshold below ~30 s.** `Presence:AfkThresholdSeconds` accepts 1 to 60, but the web client reports continuous input only once per 20 s window. With a threshold under about 30 s a user who types without a 250 ms pause can be marked AFK while active. The spec value is 60 s; lower values are for tests.
+- **Sign-in over a browser that drops the `Secure` cookie** (plain HTTP on a host other than `localhost`, or Safari) succeeds on the server but leaves an unused session row each attempt, shown on the Sessions screen of the next successful sign-in. The client tells the user the cookie was refused instead of "not signed in".
+- **Forced sign-out from a same-site origin.** `POST /api/identity/sign-out` takes no body, and `SameSite=Lax` treats another port or sub-domain of the same host as the same site, so a page there can submit a form that signs the user out. Nothing else is reachable that way (every other state change needs a JSON body, which needs a preflight). Fix if it matters: require a custom header on state-changing endpoints.
+- **Client IP behind a proxy.** Host trusts `X-Forwarded-For` only from the host in `ForwardedHeaders:TrustedProxy` (compose: `web`), so only that proxy can choose a session's recorded IP. On Docker Desktop nginx sees every browser as the Docker gateway, so the Sessions screen shows that address; on a Linux host it shows the real client address. Behind any further proxy (a load balancer in front of `web`) it shows that proxy's address.
+- **A hub reconnect counts as activity.** `TabConnected` marks the tab active, so a tab that reconnects (network blip, laptop wake) resets its AFK timer even without user input. The window is one reconnect; an idle tab goes AFK a minute later.
 - **Cookie is always `Secure`.** Works on `http://localhost` in Chrome and Firefox; any other plain-HTTP host needs TLS.
 - **Email enumeration.** Registration answers 409 for a taken email, and a reset request for a known email takes longer than for an unknown one.
 - **Stale-retry guards are check-then-act** (ADR-0015). `UserBannedHandler` (Rooms) and `RoomMemberRemovedHandler` (Messaging) re-check the current ban or membership before acting, so a late retry no longer undoes later state. The check and the action are not one transaction across modules: a change landing between them can still be undone, and a ban lifted before the first delivery leaves an invitation that was pending at ban time in place.

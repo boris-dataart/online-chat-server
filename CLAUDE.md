@@ -34,7 +34,18 @@ dotnet test --project tests/ChatServer.ArchTests               # no Docker neede
 dotnet test --project tests/ChatServer.IntegrationTests        # needs Docker (Testcontainers)
 dotnet test                                                    # everything
 dotnet run --project tests/ChatServer.LoadTests -- --dry-run   # load harness plan
-docker compose up --build                                      # full stack on :8080, no .env required
+docker compose up --build                                      # UI on :8081, API on :8080, no .env required
+```
+
+Web client (`src/frontend/`, Node from `.nvmrc`, ADR-0016):
+
+```bash
+npm ci                 # in src/frontend
+npm run dev            # Vite on :5173, proxies /api and /hubs to :8080
+npm run lint           # ESLint, no warnings allowed
+npm run typecheck      # tsc --noEmit
+npm test               # Vitest + Testing Library (jsdom)
+npm run build          # production build into dist/
 ```
 
 Add a migration (each module has its own context and schema):
@@ -49,7 +60,8 @@ dotnet ef migrations add <Name> --project src/Modules/<Module>/ChatServer.Module
 
 CI (`.github/workflows/ci.yml`) runs on every PR and on pushes to `main`:
 - `build-and-test`: Release build, then unit, arch and integration tests, then the load-harness dry run.
-- `compose-smoke`: `docker compose up --wait` with no `.env`, probes `/health/ready`, and checks the six schemas.
+- `frontend`: in `src/frontend`, `npm ci`, lint, typecheck, tests, build.
+- `compose-smoke`: `docker compose up --wait` with no `.env`, probes `/health/ready`, checks the six schemas, and probes the UI on :8081.
 
 Keep the workflow's commands in step with the ones above.
 
@@ -57,6 +69,7 @@ Keep the workflow's commands in step with the ones above.
 
 ```
 src/ChatServer.Host/          composition root: Program.cs, ChatHub, health, Dockerfile
+src/frontend/                 web client (React + TS + Vite): api/, auth/, realtime/, shell/, ui/, features/; nginx image (ADR-0016)
 src/ChatServer.Shared/        Result/Error unions, IDs, Limits, contracts, integration events, persistence helper
 src/Modules/<Module>/         Identity · Social · Rooms · Messaging · Attachments · Presence
     <Module>Module.cs         the module's only public entry point: Add<Module>Module(...)
@@ -95,7 +108,8 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
    dotnet test --project tests/ChatServer.IntegrationTests --configuration Release
    dotnet run --project tests/ChatServer.LoadTests --configuration Release -- --dry-run
    ```
-   When the change touches compose, Dockerfile, configuration defaults or schemas, also check INV-90 the way the `compose-smoke` job does: confirm `.env` is absent (move it aside if present), run `docker compose up --build --detach --wait --wait-timeout 180`, probe `/health/ready` and `/api/rooms/_ping` on :8080, confirm the six schemas exist, then `docker compose down --volumes`.
+   When the change touches `src/frontend/`, also run `npm ci && npm run lint && npm run typecheck && npm test && npm run build` there (the `frontend` job).
+   When the change touches compose, Dockerfile, configuration defaults or schemas, also check INV-90 the way the `compose-smoke` job does: confirm `.env` is absent (move it aside if present), run `docker compose up --build --detach --wait --wait-timeout 180`, probe `/health/ready` and `/api/rooms/_ping` on :8080 and `/`, `/reset-password?token=probe`, `/api/rooms/_ping` and an anonymous `POST /hubs/chat/negotiate` (401) on :8081, confirm the six schemas exist, then `docker compose down --volumes`.
 4. **Audit.** Run the `invariant-auditor` and `trap-auditor` subagents on `git diff main...HEAD`. Fix every concrete defect either reports, then re-run step 3.
 5. **Docs.** Update `docs/invariants.md`, `docs/architecture/` and `docs/adr/` as the change requires (see "When changing behaviour"): a new decision gets a new ADR, and an accepted ADR is superseded, never edited. Update "Current phase" below if it changed.
 6. **Commit** cleanly on `feature/<name>`, with the attribution line the session requires.
@@ -131,7 +145,7 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
 ## Configuration
 
 - `docker-compose.yml` gives every variable a default. `.env.example` documents the overrides; `.env` is gitignored.
-- ASP.NET keys: `ConnectionStrings:Chat`, `Database:MigrateOnStartup`, `Attachments:RootPath|MaxFileBytes|MaxImageBytes`, `Presence:AfkThresholdSeconds|SweepIntervalMs`, `Outbox:PollIntervalMs|BatchSize|MaxAttempts|BackoffBaseMs|BackoffMaxMs|JitterFraction|LockTimeoutSeconds|InlineDispatch|BackgroundEnabled`.
+- ASP.NET keys: `ConnectionStrings:Chat`, `Database:MigrateOnStartup`, `ForwardedHeaders:TrustedProxy` (IP or host whose `X-Forwarded-For` is trusted; unset by default, `web` in compose), `Attachments:RootPath|MaxFileBytes|MaxImageBytes`, `Presence:AfkThresholdSeconds|SweepIntervalMs`, `Outbox:PollIntervalMs|BatchSize|MaxAttempts|BackoffBaseMs|BackoffMaxMs|JitterFraction|LockTimeoutSeconds|InlineDispatch|BackgroundEnabled`.
   Startup validation rejects limits above the spec.
 
 ## Current phase
@@ -144,4 +158,8 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
 - Done: runnable load scenarios (`ConnectStorm`, `RoomFanout`, `PresenceFlip`, `HistoryScroll`) against a live stack; CI still runs only `--dry-run`.
 - Open: run the load scenarios in CI (needs the compose stack and about ten minutes).
 
-**Out of scope until the core is complete:** the web UI and Jabber/XMPP (ADR-0010).
+**Phase 3: web UI, in slices** (`src/frontend/`, ADR-0016):
+- Slice 1 (done): design tokens and the Appendix A shell; sign in, register, forgot and reset password; Sessions; change password and delete account; API and hub client wiring; `web` container.
+- Next: Slice 2 rooms, catalog and contacts; Slice 3 messages, composer, attachments and the admin modals.
+
+**Out of scope until the core is complete:** Jabber/XMPP (ADR-0010).

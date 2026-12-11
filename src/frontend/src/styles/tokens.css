@@ -1,0 +1,73 @@
+/*
+ * Design tokens: a classic, high-legibility desktop chat (spec §4, §5 "classic web chat").
+ * Light theme only. One restrained accent; hierarchy comes from hairlines and type, not colour.
+ * Text colours meet WCAG AA (4.5:1) on both --surface-panel and --surface-app.
+ */
+:root {
+  /* Surfaces */
+  --surface-app: #f3f4f6;
+  --surface-panel: #ffffff;
+  --surface-sunken: #eceef1;
+  --surface-selected: #e4ecf7;
+  --surface-hover: #f0f2f5;
+  --surface-overlay: rgb(20 26 34 / 0.45);
+
+  /* Lines */
+  --border-hairline: #d8dce2;
+  --border-strong: #b9bfc8;
+  --line: 1px solid var(--border-hairline);
+
+  /* Text */
+  --text-primary: #1c222a;
+  --text-secondary: #4f5966;
+  --text-muted: #626c78;
+  --text-on-accent: #ffffff;
+
+  /* Accent and status */
+  --accent: #2f5c9a;
+  --accent-hover: #264c80;
+  --accent-subtle: #e4ecf7;
+  --danger: #b3261e;
+  --danger-hover: #8f1e18;
+  --danger-subtle: #fbeceb;
+  --success: #2e6b31;
+  --success-subtle: #e8f3e8;
+  --focus-ring: 0 0 0 2px var(--surface-panel), 0 0 0 4px var(--accent);
+
+  /* Presence: always paired with a glyph and a text label, never colour alone. */
+  --presence-online: #2e7d32;
+  --presence-afk: #a66a00;
+  --presence-offline: #8a929c;
+
+  /* Typography */
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 18px;
+  --leading: 1.45;
+  --weight-regular: 400;
+  --weight-medium: 500;
+  --weight-bold: 600;
+
+  /* Spacing: 4px scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 24px;
+  --space-6: 32px;
+
+  /* Shape and depth: flat panels; shadows only on floating layers. */
+  --radius: 3px;
+  --shadow-float: 0 4px 16px rgb(20 26 34 / 0.16), 0 1px 3px rgb(20 26 34 / 0.12);
+
+  /* Layout */
+  --topbar-height: 44px;
+  --sidebar-width: 260px;
+  --sidebar-rail-width: 40px;
+  --info-width: 240px;
+  --control-height: 32px;
+}

@@ -63,6 +63,7 @@ if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
     await app.Services.MigrateModulesAsync(app.Lifetime.ApplicationStopping);
 }
 
+app.UseTrustedProxyHeaders();
 app.UseAuthentication();
 app.UseAuthorization();
 
