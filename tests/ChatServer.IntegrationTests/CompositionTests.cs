@@ -39,7 +39,11 @@ public sealed class CompositionTests(ChatServerFixture fx)
             "ChatServer.Modules.Rooms.Application.UserBannedHandler",
         ],
         [typeof(FriendshipEnded)] = ["ChatServer.Modules.Messaging.Application.DirectConversationStateNotifier"],
-        [typeof(ConversationDeleted)] = ["ChatServer.Modules.Attachments.Application.ConversationDeletedHandler"],
+        [typeof(ConversationDeleted)] =
+        [
+            "ChatServer.Modules.Attachments.Application.ConversationDeletedHandler",
+            "ChatServer.Modules.Messaging.Application.ConversationDeletedFeedCloser",
+        ],
         [typeof(MessagePosted)] = ["ChatServer.Modules.Attachments.Application.MessagePostedHandler"],
         [typeof(MessageDeleted)] = [],
         [typeof(PresenceChanged)] = ["ChatServer.Modules.Presence.Application.PresenceChangedHandler"],
@@ -91,5 +95,19 @@ public sealed class CompositionTests(ChatServerFixture fx)
             .ToList();
 
         Assert.Equal(Handlers.Keys.Select(t => t.Name).Order().ToList(), events);
+    }
+
+    [Fact]
+    public void Every_integration_event_is_either_durable_or_ephemeral_never_both()
+    {
+        var events = typeof(IIntegrationEvent).Assembly.GetTypes()
+            .Where(t => t is { IsClass: true, IsAbstract: false } && typeof(IIntegrationEvent).IsAssignableFrom(t));
+
+        foreach (var type in events)
+        {
+            var durable = typeof(IDurableIntegrationEvent).IsAssignableFrom(type);
+            var ephemeral = typeof(IEphemeralIntegrationEvent).IsAssignableFrom(type);
+            Assert.True(durable ^ ephemeral, $"{type.Name} must be exactly one of durable (outbox) or ephemeral (in-process).");
+        }
     }
 }

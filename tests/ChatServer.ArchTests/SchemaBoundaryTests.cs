@@ -1,4 +1,5 @@
 using System.Reflection;
+using ChatServer.Shared.Outbox;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Design;
 using Microsoft.EntityFrameworkCore.Infrastructure;
@@ -42,7 +43,13 @@ public sealed class SchemaBoundaryTests
 
         foreach (var entity in model.GetEntityTypes())
         {
-            Assert.Same(module, entity.ClrType.Assembly);
+            // The outbox and inbox tables (ADR-0015) are mapped from Shared types, but the table is still the module's own.
+            var isSharedOutboxTable = entity.ClrType == typeof(OutboxMessage) || entity.ClrType == typeof(InboxMessage);
+            if (!isSharedOutboxTable)
+            {
+                Assert.Same(module, entity.ClrType.Assembly);
+            }
+
             foreach (IReadOnlyForeignKey fk in entity.GetForeignKeys())
             {
                 Assert.Same(module, fk.PrincipalEntityType.ClrType.Assembly);

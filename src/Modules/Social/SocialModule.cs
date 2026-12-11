@@ -3,6 +3,7 @@ using ChatServer.Modules.Social.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,7 @@ public static class SocialModule
     public static IServiceCollection AddSocialModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddModuleDbContext<SocialDbContext>(ModuleSchemas.Social);
+        services.AddModuleOutbox<SocialDbContext>(configuration);
         services.AddScoped<IDirectChatPolicy, DirectChatPolicy>();
         services.AddScoped<SocialService>();
         services.AddScoped<IPresenceObserverSource, FriendsPresenceObserverSource>();

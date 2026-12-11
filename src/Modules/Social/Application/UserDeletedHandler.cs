@@ -1,5 +1,6 @@
 using ChatServer.Modules.Social.Infrastructure.Persistence;
 using ChatServer.Shared.Events;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
 
@@ -7,45 +8,41 @@ namespace ChatServer.Modules.Social.Application;
 
 /// <summary>
 /// INV-25: drops the deleted user's friend requests, friendships and bans. Existing direct conversations
-/// are kept (spec §2.1.5, §8.1); with no friendship left they become read-only (spec §2.3.6). Idempotent (ADR-0006).
+/// are kept (spec §2.1.5, §8.1); with no friendship left they become read-only (spec §2.3.6).
+/// Idempotent through the inbox marker (INV-97); the <see cref="FriendshipEnded"/> notifications are written to the
+/// outbox in the same transaction as the deletes (INV-95).
 /// </summary>
-internal sealed class UserDeletedHandler(SocialDbContext db, IIntegrationEventPublisher events)
+internal sealed class UserDeletedHandler(SocialDbContext db, ModuleOutbox<SocialDbContext> outbox, TimeProvider clock)
     : IIntegrationEventHandler<UserDeleted>
 {
     public async Task HandleAsync(UserDeleted integrationEvent, CancellationToken cancellationToken)
     {
         var user = integrationEvent.UserId.Value;
 
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
-
-        var formerFriends = await db.Friendships
-            .Where(f => f.UserLowId == user || f.UserHighId == user)
-            .Select(f => f.UserLowId == user ? f.UserHighId : f.UserLowId)
-            .ToListAsync(cancellationToken);
-
-        await db.Friendships.Where(f => f.UserLowId == user || f.UserHighId == user).ExecuteDeleteAsync(cancellationToken);
-        await db.FriendRequests.Where(r => r.FromUserId == user || r.ToUserId == user).ExecuteDeleteAsync(cancellationToken);
-        await db.UserBans.Where(b => b.BannerId == user || b.BannedId == user).ExecuteDeleteAsync(cancellationToken);
-
-        await tx.CommitAsync(cancellationToken);
-
-        // Every notification is attempted; failures are rethrown together (the rows are already gone).
-        List<Exception>? failures = null;
-        foreach (var friend in formerFriends)
+        await using (var tx = await db.Database.BeginTransactionAsync(cancellationToken))
         {
-            try
+            if (!await db.TryBeginAsync(integrationEvent.EventId, typeof(UserDeletedHandler).FullName!, clock, cancellationToken))
             {
-                await events.PublishAsync(new FriendshipEnded(integrationEvent.UserId, new UserId(friend)), cancellationToken);
+                return;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
+
+            var formerFriends = await db.Friendships
+                .Where(f => f.UserLowId == user || f.UserHighId == user)
+                .Select(f => f.UserLowId == user ? f.UserHighId : f.UserLowId)
+                .ToListAsync(cancellationToken);
+
+            await db.Friendships.Where(f => f.UserLowId == user || f.UserHighId == user).ExecuteDeleteAsync(cancellationToken);
+            await db.FriendRequests.Where(r => r.FromUserId == user || r.ToUserId == user).ExecuteDeleteAsync(cancellationToken);
+            await db.UserBans.Where(b => b.BannerId == user || b.BannedId == user).ExecuteDeleteAsync(cancellationToken);
+
+            foreach (var friend in formerFriends)
             {
-                (failures ??= []).Add(ex);
+                await outbox.EnqueueAsync(new FriendshipEnded(integrationEvent.UserId, new UserId(friend)), cancellationToken);
             }
+
+            await tx.CommitAsync(cancellationToken);
         }
 
-        if (failures is not null)
-        {
-            throw new AggregateException("One or more notifications failed while handling UserDeleted for Social.", failures);
-        }
+        await outbox.DispatchAsync();
     }
 }

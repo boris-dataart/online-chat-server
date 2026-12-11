@@ -1,5 +1,6 @@
 using ChatServer.Modules.Messaging.Domain;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +17,8 @@ internal sealed class MessagingDbContext(DbContextOptions<MessagingDbContext> op
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(ModuleSchemas.Messaging);
+        modelBuilder.AddOutbox();
+        modelBuilder.AddInbox();
 
         modelBuilder.Entity<Conversation>(b =>
         {

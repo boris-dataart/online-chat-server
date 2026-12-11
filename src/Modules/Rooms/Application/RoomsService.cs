@@ -3,6 +3,7 @@ using ChatServer.Modules.Rooms.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Events;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using Microsoft.EntityFrameworkCore;
@@ -26,13 +27,13 @@ internal sealed record InvitationView(Guid Id, Guid RoomId, string RoomName, Gui
 /// <summary>
 /// Room lifecycle, membership, moderation and invitations (spec §2.4). Every membership change runs in one transaction
 /// holding a row lock on the room, which serialises the 1,000-participant check (INV-02) and ban-vs-join races (INV-66).
-/// Integration events are published after the commit (ADR-0006).
+/// Integration events are written to the module outbox inside the same transaction and delivered after the commit (ADR-0015).
 /// </summary>
 internal sealed class RoomsService(
     RoomsDbContext db,
     IUserDirectory users,
     IDirectChatPolicy directChats,
-    IIntegrationEventPublisher events,
+    ModuleOutbox<RoomsDbContext> outbox,
     TimeProvider clock)
 {
     private const int DefaultPageSize = 50;
@@ -261,16 +262,19 @@ internal sealed class RoomsService(
 
             memberIds = await db.Members.Where(m => m.RoomId == roomId).Select(m => m.UserId).ToListAsync(ct);
             await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct); // memberships, bans, invitations cascade
+
+            // Same transaction as the delete (INV-95): the purge (INV-70) cannot be lost, and RoomDeleted is first in
+            // delivery order so a failing per-member handler can never hold it back (spec §8.3).
+            await outbox.EnqueueAsync(new RoomDeleted(new RoomId(roomId)), ct);
+            foreach (var id in memberIds)
+            {
+                await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), new UserId(id), actor, Banned: false), ct);
+            }
+
             await tx.CommitAsync(ct);
         }
 
-        // The room row is already gone, so a lost RoomDeleted could never be retried: publish it first so the
-        // content purge (INV-70) cannot be skipped by a failing per-member handler (spec §8.3).
-        await events.PublishAsync(new RoomDeleted(new RoomId(roomId)), ct);
-        foreach (var id in memberIds)
-        {
-            await events.PublishAsync(new RoomMemberRemoved(new RoomId(roomId), new UserId(id), actor, Banned: false), ct);
-        }
+        await outbox.DispatchAsync();
         return Result.Ok();
     }
 
@@ -328,10 +332,11 @@ internal sealed class RoomsService(
             }
 
             await db.Members.Where(m => m.RoomId == roomId && m.UserId == me.Value).ExecuteDeleteAsync(ct);
+            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), me, RemovedBy: null, Banned: false), ct);
             await tx.CommitAsync(ct);
         }
 
-        await events.PublishAsync(new RoomMemberRemoved(new RoomId(roomId), me, RemovedBy: null, Banned: false), ct);
+        await outbox.DispatchAsync();
         return Result.Ok();
     }
 
@@ -379,11 +384,12 @@ internal sealed class RoomsService(
             // The target has a role, so by RoleOfAsync they are not banned yet.
             db.Bans.Add(new RoomBan { RoomId = roomId, UserId = target.Value, BannedBy = actor.Value, BannedAt = clock.GetUtcNow() });
             await db.SaveChangesAsync(ct);
+            await outbox.EnqueueAsync(new RoomMemberRemoved(new RoomId(roomId), target, actor, Banned: true), ct);
 
             await tx.CommitAsync(ct);
         }
 
-        await events.PublishAsync(new RoomMemberRemoved(new RoomId(roomId), target, actor, Banned: true), ct);
+        await outbox.DispatchAsync();
         return Result.Ok();
     }
 

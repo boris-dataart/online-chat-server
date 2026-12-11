@@ -3,14 +3,14 @@ using ChatServer.Shared.Events;
 namespace ChatServer.Host.Infrastructure;
 
 /// <summary>
-/// Phase 1 dispatcher: resolves every <see cref="IIntegrationEventHandler{TEvent}"/> in the current scope
-/// and runs them in order. All handlers run even if one fails; failures are rethrown together.
-/// Phase 2 replaces this with a per-module transactional outbox (ADR-0006).
+/// Dispatcher for ephemeral events (presence, session revocation, message push): resolves every
+/// <see cref="IIntegrationEventHandler{TEvent}"/> in the current scope and runs them in order. All handlers run even if
+/// one fails; failures are rethrown together. Durable events use the per-module outbox instead (ADR-0015).
 /// </summary>
 internal sealed class InProcessIntegrationEventPublisher(IServiceProvider services, TimeProvider clock) : IIntegrationEventPublisher
 {
     public async Task PublishAsync<TEvent>(TEvent integrationEvent, CancellationToken cancellationToken)
-        where TEvent : IIntegrationEvent
+        where TEvent : IEphemeralIntegrationEvent
     {
         if (integrationEvent is IntegrationEvent { OccurredAt: var at } unstamped && at == default)
         {

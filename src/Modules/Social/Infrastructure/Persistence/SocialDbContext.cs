@@ -1,5 +1,6 @@
 using ChatServer.Modules.Social.Domain;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
 
@@ -16,6 +17,8 @@ internal sealed class SocialDbContext(DbContextOptions<SocialDbContext> options)
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(ModuleSchemas.Social);
+        modelBuilder.AddOutbox();
+        modelBuilder.AddInbox();
 
         modelBuilder.Entity<FriendRequest>(b =>
         {

@@ -9,7 +9,9 @@ namespace ChatServer.IntegrationTests;
 
 /// <summary>
 /// Account deletion across modules when a downstream handler fails (INV-25, INV-70, INV-54).
-/// Phase 1 cleanup is best-effort (ADR-0006): the account is gone, and RoomDeleted must still start the purge.
+/// The cleanup is a durable outbox event (ADR-0015): the account is gone, a failing handler never fails the request,
+/// and RoomDeleted still starts the purge. Integration tests run one at a time (see
+/// <see cref="ChatServerFixture"/>), so another Host's dispatcher can never pick up this class's rows mid-test.
 /// </summary>
 public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
 {
@@ -76,8 +78,7 @@ public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
         for (var i = 0; i < 2; i++)
         {
             await using var scope = fx.Factory.Services.CreateAsyncScope();
-            var events = scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>();
-            await events.PublishAsync(new UserDeleted(new UserId(user)), Ct);
+            await scope.ServiceProvider.PublishFromIdentityAsync(new UserDeleted(new UserId(user)));
         }
 
         Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM rooms.rooms WHERE id = $1", owned));
@@ -93,9 +94,9 @@ public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
         var owned = await SeedRoomAsync(owner: userId);
         using var cts = new CancellationTokenSource();
 
-        // The decorator cancels the request token the moment the first event is published, i.e. after the commit.
+        // The session announcement runs right after the commit and before the cleanup is delivered: cancel the request there.
         using var factory = fx.Factory.WithWebHostBuilder(b => b.ConfigureServices(s =>
-            s.AddScoped<IIntegrationEventPublisher>(sp => new CancellingPublisher(new ChatServer.Host.Infrastructure.InProcessIntegrationEventPublisher(sp, sp.GetRequiredService<TimeProvider>()), cts))));
+            s.AddScoped<IIntegrationEventHandler<SessionRevoked>>(_ => new CancelOnRevoked(cts))));
         await using (var scope = factory.Services.CreateAsyncScope())
         {
             var accounts = scope.ServiceProvider.GetRequiredService<ChatServer.Modules.Identity.Application.AccountService>();
@@ -149,8 +150,7 @@ public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
             s.AddScoped<IIntegrationEventHandler<FriendshipEnded>>(sp => sp.GetRequiredService<RecordingHandler>());
         }));
         await using var scope = factory.Services.CreateAsyncScope();
-        var events = scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>();
-        await Assert.ThrowsAsync<AggregateException>(() => events.PublishAsync(new UserDeleted(new UserId(user)), Ct));
+        await scope.ServiceProvider.PublishFromIdentityAsync(new UserDeleted(new UserId(user))); // a failing handler never throws at the publisher
 
         Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM social.friendships WHERE user_low_id = $1 OR user_high_id = $1", user));
         Assert.Equal(3, recorder.Seen.Count);
@@ -167,13 +167,12 @@ public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
         }
     }
 
-    private sealed class CancellingPublisher(IIntegrationEventPublisher inner, CancellationTokenSource cts) : IIntegrationEventPublisher
+    private sealed class CancelOnRevoked(CancellationTokenSource cts) : IIntegrationEventHandler<SessionRevoked>
     {
-        public Task PublishAsync<TEvent>(TEvent integrationEvent, CancellationToken cancellationToken)
-            where TEvent : IIntegrationEvent
+        public Task HandleAsync(SessionRevoked integrationEvent, CancellationToken cancellationToken)
         {
             cts.Cancel();
-            return inner.PublishAsync(integrationEvent, cancellationToken);
+            return Task.CompletedTask;
         }
     }
 

@@ -3,6 +3,7 @@ using ChatServer.Modules.Messaging.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
 using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Persistence;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,9 +16,11 @@ public static class MessagingModule
     public static IServiceCollection AddMessagingModule(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddModuleDbContext<MessagingDbContext>(ModuleSchemas.Messaging);
+        services.AddModuleOutbox<MessagingDbContext>(configuration);
         services.AddScoped<IConversationAccessQuery, ConversationAccessQuery>();
         services.AddScoped<MessageService>();
         services.AddScoped<IIntegrationEventHandler<RoomDeleted>, RoomDeletedHandler>();
+        services.AddScoped<IIntegrationEventHandler<ConversationDeleted>, ConversationDeletedFeedCloser>();
         services.AddScoped<IIntegrationEventHandler<RoomMemberRemoved>, RoomMemberRemovedHandler>();
         services.AddScoped<DirectConversationStateNotifier>();
         services.AddScoped<IIntegrationEventHandler<UserBanned>>(sp => sp.GetRequiredService<DirectConversationStateNotifier>());

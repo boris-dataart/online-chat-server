@@ -1,14 +1,13 @@
 namespace ChatServer.Shared.Events;
 
 /// <summary>
-/// Publishes integration events to in-process handlers in other modules.
-/// Phase 1: synchronous in-process dispatch after the publishing transaction commits.
-/// Phase 2: transactional outbox per module (ADR-0006).
+/// Publishes <b>ephemeral</b> integration events (live state: presence, session revocation, message push) to in-process
+/// handlers, synchronously. Durable events never go through here: they use the module's transactional outbox (ADR-0015).
 /// </summary>
 public interface IIntegrationEventPublisher
 {
     Task PublishAsync<TEvent>(TEvent integrationEvent, CancellationToken cancellationToken)
-        where TEvent : IIntegrationEvent;
+        where TEvent : IEphemeralIntegrationEvent;
 }
 
 public interface IIntegrationEventHandler<in TEvent>

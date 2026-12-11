@@ -1,6 +1,6 @@
 # ADR-0006: Module communication through Shared contracts and integration events
 
-- **Status:** Accepted, 2026-12-10
+- **Status:** Accepted, 2026-12-10. The dispatch and outbox bullets are superseded by [ADR-0015](0015-transactional-outbox.md); the contracts and the event list still stand.
 
 ## Context
 Modules can't reference each other (ADR-0001), yet some decisions span modules. For example, "can this user download this file?" needs Attachments, Messaging, Rooms and Social. Some changes also cascade: deleting a room removes its messages, and that removes its files.

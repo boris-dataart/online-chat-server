@@ -510,9 +510,8 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
         await _w.RemoveRoomMemberAsync(roomId, member);
         await using (var scope = fx.Factory.Services.CreateAsyncScope())
         {
-            await scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>().PublishAsync(
-                new RoomMemberRemoved(new RoomId(roomId), new UserId(member.Id), new UserId(owner.Id), Banned: true),
-                TestContext.Current.CancellationToken);
+            await scope.ServiceProvider.PublishFromRoomsAsync(
+                new RoomMemberRemoved(new RoomId(roomId), new UserId(member.Id), new UserId(owner.Id), Banned: true));
         }
 
         var afterRemoval = Subscribe.To(connection, "MessagePosted", p => p.GetProperty("text").GetString() == "after removal");
@@ -573,8 +572,7 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
         await _w.BanUserAsync(alice, bob);
 
         await using var scope = fx.Factory.Services.CreateAsyncScope();
-        await scope.ServiceProvider.GetRequiredService<IIntegrationEventPublisher>().PublishAsync(
-            new UserBanned(new UserId(alice.Id), new UserId(bob.Id)), TestContext.Current.CancellationToken);
+        await scope.ServiceProvider.PublishFromSocialAsync(new UserBanned(new UserId(alice.Id), new UserId(bob.Id)));
 
         Assert.Equal(dm.Id, (await World.NextAsync(changed, Limits.MessageDeliveryBudget)).GetProperty("conversationId").GetGuid());
     }

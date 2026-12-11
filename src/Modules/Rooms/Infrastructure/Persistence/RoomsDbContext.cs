@@ -1,5 +1,6 @@
 using ChatServer.Modules.Rooms.Domain;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
 
@@ -18,6 +19,8 @@ internal sealed class RoomsDbContext(DbContextOptions<RoomsDbContext> options) :
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(ModuleSchemas.Rooms);
+        modelBuilder.AddOutbox();
+        modelBuilder.AddInbox();
 
         modelBuilder.Entity<Room>(b =>
         {

@@ -16,7 +16,7 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210200926_InitialSchema";
+    public override string LastMigrationId => "20261211080014_AddIntegrationEventStore";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -99,6 +99,27 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
                     {
                         t.HasCheckConstraint("ck_attachments_size_by_kind", "size_bytes >= 0 AND ((kind = 1 AND size_bytes <= 3145728) OR (kind = 2 AND size_bytes <= 20971520))");
                     });
+            });
+
+        modelBuilder.Entity("ChatServer.Shared.Outbox.InboxMessage", b =>
+            {
+                b.Property<Guid>("EventId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("event_id");
+
+                b.Property<string>("Handler")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("handler");
+
+                b.Property<DateTimeOffset>("ProcessedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("processed_at");
+
+                b.HasKey("EventId", "Handler")
+                    .HasName("pk_inbox_messages");
+
+                b.ToTable("inbox_messages", "attachments");
             });
 #pragma warning restore 612, 618
     }

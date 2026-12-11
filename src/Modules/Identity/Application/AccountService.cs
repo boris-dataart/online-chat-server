@@ -2,10 +2,10 @@ using ChatServer.Modules.Identity.Domain;
 using ChatServer.Modules.Identity.Infrastructure.Persistence;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Events;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Logging;
 using Npgsql;
 
 namespace ChatServer.Modules.Identity.Application;
@@ -19,9 +19,8 @@ internal sealed class AccountService(
     IdentityDbContext db,
     PasswordHashing hashing,
     SessionRevocations revocations,
-    IIntegrationEventPublisher events,
-    TimeProvider clock,
-    ILogger<AccountService> logger)
+    ModuleOutbox<IdentityDbContext> outbox,
+    TimeProvider clock)
 {
     public async Task<Result<RegisteredUser>> RegisterAsync(string? email, string? username, string? password, CancellationToken ct)
     {
@@ -95,7 +94,7 @@ internal sealed class AccountService(
 
     /// <summary>
     /// INV-25: removes the account (sessions and reset tokens cascade in the database, which revokes every session),
-    /// then publishes <see cref="UserDeleted"/> so Rooms and Social clean up (ADR-0006). Authored messages stay (spec §2.1.5 deletes only owned rooms; §8.1).
+    /// and records <see cref="UserDeleted"/> in the outbox so Rooms and Social clean up (ADR-0006, ADR-0015). Authored messages stay (spec §2.1.5 deletes only owned rooms; §8.1).
     /// </summary>
     public async Task<Result<Unit>> DeleteAsync(UserId userId, string? password, CancellationToken ct)
     {
@@ -107,21 +106,20 @@ internal sealed class AccountService(
 
         // The rows vanish with the user (FK cascade), so note which sessions were live to close their connections.
         var liveSessions = await revocations.ActiveIdsAsync(s => s.UserId == userId.Value, ct);
-        await db.Users.Where(u => u.Id == userId.Value).ExecuteDeleteAsync(ct);
-        await revocations.AnnounceAsync(userId, liveSessions);
 
-        // The account is already gone, so a handler failure must not turn this into a 500 the caller would retry
-        // (the retry could only say "wrong password"). Phase 1 cross-module cleanup is best-effort until the
-        // outbox lands (ADR-0006); the failure is logged loudly instead. The publish takes no request token: a client
-        // that disconnects after the delete must not strand the user's rooms, messages and files (INV-25, INV-70).
-        try
+        // UserDeleted is written in the same transaction as the delete (INV-95). The account is already gone once this
+        // commits, so a handler failure must not turn the request into a 500 the caller would retry (the retry could
+        // only say "wrong password"): the outbox redelivers instead (INV-25, INV-96). Delivery ignores the request
+        // token, so a client that disconnects after the commit cannot strand the user's rooms, messages and files.
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
-            await events.PublishAsync(new UserDeleted(userId), CancellationToken.None);
+            await db.Users.Where(u => u.Id == userId.Value).ExecuteDeleteAsync(ct);
+            await outbox.EnqueueAsync(new UserDeleted(userId), ct);
+            await tx.CommitAsync(ct);
         }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            logger.LogError(ex, "UserDeleted cleanup for {UserId} failed after the account was removed; other modules may hold leftovers.", userId);
-        }
+
+        await revocations.AnnounceAsync(userId, liveSessions);
+        await outbox.DispatchAsync();
 
         return Result.Ok();
     }

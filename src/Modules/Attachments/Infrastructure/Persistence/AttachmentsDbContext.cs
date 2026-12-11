@@ -1,5 +1,6 @@
 using ChatServer.Modules.Attachments.Domain;
 using ChatServer.Shared.Modules;
+using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using Microsoft.EntityFrameworkCore;
 
@@ -12,6 +13,7 @@ internal sealed class AttachmentsDbContext(DbContextOptions<AttachmentsDbContext
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.HasDefaultSchema(ModuleSchemas.Attachments);
+        modelBuilder.AddInbox();
 
         modelBuilder.Entity<Attachment>(b =>
         {

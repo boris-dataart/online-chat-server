@@ -16,7 +16,7 @@ partial class MessagingDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261210200924_InitialSchema";
+    public override string LastMigrationId => "20261211080012_AddIntegrationEventStore";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -147,6 +147,102 @@ partial class MessagingDbContextModelSnapshot : ModelSnapshot
                     .HasDatabaseName("ix_read_markers_user_id");
 
                 b.ToTable("read_markers", "messaging");
+            });
+
+        modelBuilder.Entity("ChatServer.Shared.Outbox.InboxMessage", b =>
+            {
+                b.Property<Guid>("EventId")
+                    .HasColumnType("uuid")
+                    .HasColumnName("event_id");
+
+                b.Property<string>("Handler")
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("handler");
+
+                b.Property<DateTimeOffset>("ProcessedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("processed_at");
+
+                b.HasKey("EventId", "Handler")
+                    .HasName("pk_inbox_messages");
+
+                b.ToTable("inbox_messages", "messaging");
+            });
+
+        modelBuilder.Entity("ChatServer.Shared.Outbox.OutboxMessage", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid")
+                    .HasColumnName("id");
+
+                b.Property<int>("Attempts")
+                    .HasColumnType("integer")
+                    .HasColumnName("attempts");
+
+                b.Property<string[]>("CompletedHandlers")
+                    .IsRequired()
+                    .HasColumnType("text[]")
+                    .HasColumnName("completed_handlers");
+
+                b.Property<DateTimeOffset?>("DeadAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("dead_at");
+
+                b.Property<string>("LastError")
+                    .HasColumnType("text")
+                    .HasColumnName("last_error");
+
+                b.Property<Guid?>("LockToken")
+                    .HasColumnType("uuid")
+                    .HasColumnName("lock_token");
+
+                b.Property<DateTimeOffset?>("LockedUntil")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("locked_until");
+
+                b.Property<DateTimeOffset>("NextAttemptAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("next_attempt_at");
+
+                b.Property<DateTimeOffset>("OccurredAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("occurred_at");
+
+                b.Property<string>("Payload")
+                    .IsRequired()
+                    .HasColumnType("jsonb")
+                    .HasColumnName("payload");
+
+                b.Property<DateTimeOffset?>("ProcessedAt")
+                    .HasColumnType("timestamp with time zone")
+                    .HasColumnName("processed_at");
+
+                var seq = b.Property<long>("Seq")
+                    .ValueGeneratedOnAdd()
+                    .HasColumnType("bigint")
+                    .HasColumnName("seq");
+
+                NpgsqlPropertyBuilderExtensions.UseIdentityAlwaysColumn(seq);
+
+                b.Property<string>("Type")
+                    .IsRequired()
+                    .HasMaxLength(200)
+                    .HasColumnType("character varying(200)")
+                    .HasColumnName("type");
+
+                b.HasKey("Id")
+                    .HasName("pk_outbox_messages");
+
+                b.HasIndex("NextAttemptAt")
+                    .HasDatabaseName("ix_outbox_messages_next_attempt_at")
+                    .HasFilter("processed_at IS NULL AND dead_at IS NULL");
+
+                b.HasIndex("Seq")
+                    .IsUnique()
+                    .HasDatabaseName("ix_outbox_messages_seq");
+
+                b.ToTable("outbox_messages", "messaging");
             });
 
         modelBuilder.Entity("ChatServer.Modules.Messaging.Domain.Message", b =>
