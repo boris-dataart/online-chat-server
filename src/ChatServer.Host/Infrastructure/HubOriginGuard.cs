@@ -51,7 +51,11 @@ internal static class HubOriginGuard
 
             // Debug and bounded: the value is the caller's and the guard runs before any rate limit, so a loop of foreign
             // requests must not fill the log (ADR-0038).
-            logger.LogDebug("Refused a hub request from origin {Origin}.", Describe(origin));
+            if (logger.IsEnabled(LogLevel.Debug))
+            {
+                logger.LogDebug("Refused a hub request from origin {Origin}.", Describe(origin));
+            }
+
             Error error = new ForbiddenError(ErrorCode, "This origin may not connect to the hub.");
             await error.ToProblem().ExecuteAsync(context);
         });
@@ -65,18 +69,11 @@ internal static class HubOriginGuard
     /// </summary>
     internal static bool Applies(PathString path)
     {
-        var value = path.Value;
-        if (string.IsNullOrEmpty(value))
-        {
-            return false;
-        }
-
-        foreach (var segment in value.Split('/', StringSplitOptions.RemoveEmptyEntries))
-        {
-            return segment.Equals("hubs", StringComparison.OrdinalIgnoreCase);
-        }
-
-        return false;
+        // The first non-empty segment, found on the span: this runs for every request, so it must not allocate.
+        var rest = path.Value.AsSpan().TrimStart('/');
+        var end = rest.IndexOf('/');
+        var first = end < 0 ? rest : rest[..end];
+        return first.Equals("hubs", StringComparison.OrdinalIgnoreCase);
     }
 
     internal const int MaxLoggedOriginLength = 100;

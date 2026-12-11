@@ -132,14 +132,14 @@ public sealed class HubOriginGuardTests(ChatServerFixture fx)
         var user = await _w.UserAsync();
         var client = _w.Factory.CreateClient(new WebApplicationFactoryClientOptions { HandleCookies = false });
 
-        foreach (var query in new[] { string.Empty, "?id=not-a-live-token" })
+        foreach (var (query, expected) in new[] { (string.Empty, HttpStatusCode.BadRequest), ("?id=not-a-live-token", HttpStatusCode.NotFound) })
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, new Uri("/hubs/chat" + query, UriKind.Relative));
             request.Headers.Add("Cookie", $"chat_session={user.Token}");
 
             using var response = await client.SendAsync(request, Ct);
 
-            Assert.False(response.IsSuccessStatusCode, $"GET /hubs/chat{query} with no Origin answered {(int)response.StatusCode}");
+            Assert.Equal(expected, response.StatusCode);
         }
     }
 

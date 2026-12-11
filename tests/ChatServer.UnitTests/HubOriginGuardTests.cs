@@ -72,6 +72,11 @@ public sealed class HubOriginGuardTests
     [InlineData("/hubs", true)]
     [InlineData("//hubs/chat", true)] // nginx forwards a doubled slash as sent
     [InlineData("///hubs/chat/negotiate", true)]
+    [InlineData("/hubs/", true)]
+    [InlineData("/Hubs/Chat", true)]
+    [InlineData("/hubsx", false)]
+    [InlineData("/hubs%2Fchat", false)] // Kestrel keeps %2F encoded: one segment, and routing would not map it to a hub
+    [InlineData("/%2Fhubs/chat", false)]
     [InlineData("/hubsx/chat", false)]
     [InlineData("/api/hubs/chat", false)]
     [InlineData("/", false)]
@@ -84,7 +89,7 @@ public sealed class HubOriginGuardTests
     {
         var logged = HubOriginGuard.Describe(new StringValues(new string('a', 10_000)));
 
-        Assert.True(logged.Length <= HubOriginGuard.MaxLoggedOriginLength + 3);
+        Assert.Equal(new string('a', HubOriginGuard.MaxLoggedOriginLength) + "...", logged);
         Assert.Equal("http://localhost:9000", HubOriginGuard.Describe(new StringValues("http://localhost:9000")));
     }
 
