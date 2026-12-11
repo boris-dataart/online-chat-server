@@ -48,6 +48,8 @@ public sealed class ChatServerFixture : IAsyncLifetime
             b.UseSetting("Email:PublicBaseUrl", "https://chat.test");
             // Every test signs in from loopback; AuthRateLimitingTests switches the limiter on with small limits (INV-98).
             b.UseSetting("RateLimiting:Enabled", "false");
+            // Likewise the per-account sign-in brake (INV-102): many tests fail sign-ins on purpose; SignInBrakeTests switches it on.
+            b.UseSetting("SignInBrake:Enabled", "false");
             // Likewise the unused-session sweep: tests seed sessions the sweep would count as unused, and drive it by hand.
             b.UseSetting("Sessions:UnusedSweepEnabled", "false");
             // And the deleted-user sweep (ADR-0030): tests seed ghost rows on purpose and run one pass by hand.

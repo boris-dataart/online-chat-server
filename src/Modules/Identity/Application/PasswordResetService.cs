@@ -16,6 +16,7 @@ internal sealed class PasswordResetService(
     IdentityDbContext db,
     PasswordHashing hashing,
     ModuleOutbox<IdentityDbContext> outbox,
+    SignInBrake brake,
     TimeProvider clock)
 {
     public static readonly TimeSpan TokenLifetime = TimeSpan.FromHours(1);
@@ -93,7 +94,14 @@ internal sealed class PasswordResetService(
 
         var newHash = hashing.Hash(cleanPassword);
         await db.Users.Where(u => u.Id == record.UserId).ExecuteUpdateAsync(s => s.SetProperty(u => u.PasswordHash, newHash), ct);
+        var normalizedEmail = await db.Users.AsNoTracking().Where(u => u.Id == record.UserId).Select(u => u.NormalizedEmail).SingleOrDefaultAsync(ct);
         await tx.CommitAsync(ct);
+
+        // ADR-0039, INV-102: a reset is the way out of a back-off, so it ends the account's wait. The owner of the mailbox just proved themselves.
+        if (normalizedEmail is not null)
+        {
+            brake.Clear(normalizedEmail);
+        }
         return Result.Ok();
     }
 }

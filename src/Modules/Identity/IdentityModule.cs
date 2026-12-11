@@ -37,6 +37,11 @@ public static class IdentityModule
         services.AddScoped<IIntegrationEventHandler<PasswordResetRequested>, PasswordResetRequestedHandler>();
         services.AddScoped<AccountService>();
         services.AddScoped<SessionRevocations>();
+        services.AddOptions<SignInBrakeOptions>()
+            .Bind(configuration.GetSection(SignInBrakeOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SignInBrakeOptions>, SignInBrakeOptionsValidator>();
+        services.AddSingleton<SignInBrake>();
         services.AddScoped<SessionService>();
         services.AddScoped<PasswordResetService>();
 
