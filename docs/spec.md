@@ -114,7 +114,7 @@ The application shall work correctly if the same user opens the chat in multiple
 
 **2.2.4 Active Sessions**
 
-The user shall be able to view a list of their active sessions, including browser/IP details, and log out selected sessions. Logging out from the **<u>current browser</u>** invalidates only the session for that browser. Other active sessions remain valid until the user explicitly logs them out from this screen or they expire naturally.
+The user shall be able to view a list of their active sessions, including browser/IP details, and log out selected sessions. Logging out from the **<u>current browser</u>** invalidates only the session for that browser. Other active sessions remain valid until the user explicitly logs them out from this screen or they expire naturally. A session that has not authenticated a single request within a few minutes of sign-in (for example because the browser refused the cookie) was never in use: it is not an active session and is removed.
 
 ------------------------------------------------------------------------
 

@@ -288,7 +288,8 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         await RegisterAsync(email, name);
         var token = await SignInAsync(email);
         const string where = "user_id = (SELECT id FROM identity.users WHERE normalized_username = upper($1))";
-        await fx.ExecuteAsync($"UPDATE identity.sessions SET last_seen_at = now() - interval '1 hour' WHERE {where}", name);
+        // Created before it was last seen, so the session counts as used and only the 5-minute granularity decides the write.
+        await fx.ExecuteAsync($"UPDATE identity.sessions SET created_at = now() - interval '2 hours', last_seen_at = now() - interval '1 hour' WHERE {where}", name);
         var expiresBefore = await fx.ScalarAsync<string>($"SELECT expires_at::text FROM identity.sessions WHERE {where}", name);
 
         using var response = await Get("/api/identity/me", token);
@@ -296,6 +297,22 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
 
         Assert.Equal(expiresBefore, await fx.ScalarAsync<string>($"SELECT expires_at::text FROM identity.sessions WHERE {where}", name));
         Assert.True(await fx.ScalarAsync<bool>($"SELECT last_seen_at > now() - interval '1 minute' FROM identity.sessions WHERE {where}", name));
+    }
+
+    [Fact]
+    public async Task INV26_a_used_session_is_not_rewritten_within_the_granularity_window()
+    {
+        var (email, name) = NewIdentity();
+        await RegisterAsync(email, name);
+        var token = await SignInAsync(email);
+        const string where = "user_id = (SELECT id FROM identity.users WHERE normalized_username = upper($1))";
+        await fx.ExecuteAsync($"UPDATE identity.sessions SET created_at = now() - interval '2 hours', last_seen_at = now() - interval '1 minute' WHERE {where}", name);
+        var before = await fx.ScalarAsync<string>($"SELECT last_seen_at::text FROM identity.sessions WHERE {where}", name);
+
+        using var response = await Get("/api/identity/me", token);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        Assert.Equal(before, await fx.ScalarAsync<string>($"SELECT last_seen_at::text FROM identity.sessions WHERE {where}", name));
     }
 
     [Fact]

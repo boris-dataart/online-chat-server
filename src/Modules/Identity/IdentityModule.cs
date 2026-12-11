@@ -8,6 +8,7 @@ using ChatServer.Shared.Persistence;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace ChatServer.Modules.Identity;
 
@@ -27,6 +28,12 @@ public static class IdentityModule
         services.AddScoped<SessionRevocations>();
         services.AddScoped<SessionService>();
         services.AddScoped<PasswordResetService>();
+
+        services.AddOptions<SessionSweepOptions>()
+            .Bind(configuration.GetSection(SessionSweepOptions.SectionName))
+            .ValidateOnStart();
+        services.AddSingleton<IValidateOptions<SessionSweepOptions>, SessionSweepOptionsValidator>();
+        services.AddHostedService<UnusedSessionSweeper>();
 
         services
             .AddAuthentication(SessionAuthentication.Scheme)
