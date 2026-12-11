@@ -124,6 +124,7 @@ public sealed class IdentityDeletionResilienceTests(ChatServerFixture fx)
         using var client2 = factory.CreateClient();
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri("/api/identity/sign-out", UriKind.Relative));
         request.Headers.Add("Cookie", $"chat_session={token}");
+        request.Headers.Add("X-Requested-With", "chat-web");
         using var response = await client2.SendAsync(request, Ct);
 
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
