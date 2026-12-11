@@ -39,7 +39,7 @@ internal sealed partial class MessageService(
             return Result.Fail<ConversationDto>(new ValidationError("direct_with_self", "You cannot message yourself."));
         }
 
-        // An existing chat opens in whatever state it is in, also when the other account is gone (spec §8.1): the caller
+        // An existing chat opens in whatever state it is in, also when the other account is gone (ADR-0029 §1): the caller
         // is one of its two participants by construction, so this reveals nothing. Only a first open needs a live user.
         var (low, high) = Conversation.Canonical(me.Value, other.Value);
         var existing = await FindDirectAsync(low, high, ct);
@@ -423,7 +423,7 @@ internal sealed partial class MessageService(
         // A read marker never grants access, so a marker for a room the user left contributes nothing.
         var roomIds = (await rooms.GetRoomsOfAsync(me, ct)).Select(r => (Guid?)r.Value).ToList();
 
-        // One round trip: the conversation list and a per-conversation count capped at 100 (spec §8.4), each count a bounded
+        // One round trip: the conversation list and a per-conversation count capped at 100 (ADR-0029 §4), each count a bounded
         // correlated subquery on (conversation_id, id) and the read marker (no marker means everything is unread, §2.7.1).
         var counts = await db.Conversations.AsNoTracking()
             .Where(c => (c.Kind == ConversationKind.Direct && (c.DirectUserLowId == user || c.DirectUserHighId == user))
@@ -563,7 +563,7 @@ internal sealed partial class MessageService(
             return [];
         }
 
-        // One batch per page; a deleted author is simply absent and renders as the tombstone (spec §8.1).
+        // One batch per page; a deleted author is simply absent and renders as the tombstone (ADR-0029 §1).
         var names = await users.FindManyAsync([.. messages.Select(m => new UserId(m.AuthorId)).Distinct()], ct);
 
         var replyIds = messages.Where(m => m.ReplyToId is not null).Select(m => m.ReplyToId!.Value).Distinct().ToList();

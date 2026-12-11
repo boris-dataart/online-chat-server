@@ -172,7 +172,7 @@ internal sealed class SocialService(
             .ToList();
     }
 
-    /// <summary>Spec §2.3.4. Without a ban the existing DM becomes read-only (spec §2.3.6; §8.2).</summary>
+    /// <summary>Spec §2.3.4. Without a ban the existing DM becomes read-only (spec §2.3.6; ADR-0029 §2).</summary>
     public async Task<Result<Unit>> RemoveFriendAsync(UserId me, UserId other, CancellationToken ct)
     {
         await using var tx = await db.Database.BeginTransactionAsync(ct);
@@ -250,7 +250,7 @@ internal sealed class SocialService(
 
         // The banner always sees the ban list change. The banned user is told only of what they can already see
         // (a friendship that ended, a request that vanished); a bare ban must stay invisible to them, or the push
-        // would reveal who banned them and when (spec §2.3.5, §8.2).
+        // would reveal who banned them and when (spec §2.3.5, ADR-0029 §2).
         await pushes.ContactsChangedAsync(banner);
         if (friendshipEnded || requestsDropped > 0)
         {
@@ -260,7 +260,7 @@ internal sealed class SocialService(
         return Result.Ok();
     }
 
-    /// <summary>Spec §8.2: lifting a ban does not restore the friendship.</summary>
+    /// <summary>ADR-0029 §2: lifting a ban does not restore the friendship.</summary>
     public async Task<Result<Unit>> UnbanAsync(UserId banner, UserId banned, CancellationToken ct)
     {
         var removed = await db.UserBans.Where(b => b.BannerId == banner.Value && b.BannedId == banned.Value).ExecuteDeleteAsync(ct);
@@ -269,7 +269,7 @@ internal sealed class SocialService(
             return Result.Fail<Unit>(new NotFoundError("social.ban_not_found", "You have not banned this user."));
         }
 
-        await pushes.ContactsChangedAsync(banner); // lifting a ban restores nothing for the other user (spec §8.2)
+        await pushes.ContactsChangedAsync(banner); // lifting a ban restores nothing for the other user (ADR-0029 §2)
         return Result.Ok();
     }
 

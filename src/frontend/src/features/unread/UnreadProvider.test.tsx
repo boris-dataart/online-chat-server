@@ -18,7 +18,7 @@ function setup(unread: UnreadItem[]): FakeApi {
 const ready = () => screen.findByRole('complementary', { name: 'Rooms and contacts' });
 const sidebar = () => screen.getByRole('complementary', { name: 'Rooms and contacts' });
 
-describe('unread badges (spec §2.7.1, §8.4)', () => {
+describe('unread badges (spec §2.7.1, ADR-0029 §4)', () => {
   it('INV83_the_sidebar_shows_the_count_next_to_each_room_and_contact', async () => {
     renderApp(setup([roomItem(3), directItem(1)]), '/');
     await ready();
