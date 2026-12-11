@@ -2,8 +2,11 @@ import { createContext, useCallback, useContext, useMemo, useRef, useState, type
 import { useApi } from '../../api/client';
 import { describeError } from '../../api/errors';
 import type { BanView, FriendRequestView, FriendView } from '../../api/social';
-import { useAutoRefresh } from '../../data/useAutoRefresh';
+import { useAutoRefresh, type RefreshPush } from '../../data/useAutoRefresh';
 import { usePresence } from '../presence/PresenceProvider';
+
+/** Friends, requests and user bans change with friend-request, friendship and ban pushes (ADR-0022). */
+const Pushes: readonly RefreshPush[] = [{ event: 'FriendRequestsChanged' }];
 
 interface ContactsValue {
   friends: FriendView[];
@@ -50,7 +53,7 @@ export function ContactsProvider({ children }: { children: ReactNode }) {
     }
   }, [social, ingest, stamp]);
 
-  useAutoRefresh(refresh);
+  useAutoRefresh(refresh, { pushes: Pushes });
 
   const value = useMemo(() => ({ ...state, refresh }), [state, refresh]);
   return <ContactsContext.Provider value={value}>{children}</ContactsContext.Provider>;

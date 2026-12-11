@@ -37,6 +37,7 @@ internal sealed class RoomsService(
     IUserDirectory users,
     IDirectChatPolicy directChats,
     ModuleOutbox<RoomsDbContext> outbox,
+    RoomPushes pushes,
     TimeProvider clock)
 {
     private const int DefaultPageSize = 50;
@@ -103,6 +104,7 @@ internal sealed class RoomsService(
             return Result.Fail<RoomView>(NameTaken);
         }
 
+        await pushes.AccessChangedAsync(room.Id, [owner.Value], includeAdmins: false); // the creator's other tabs
         return Result.Ok(ToView(room, 1, RoomRole.Owner));
     }
 
@@ -244,6 +246,7 @@ internal sealed class RoomsService(
     public async Task<Result<Unit>> DeleteAsync(UserId actor, Guid roomId, CancellationToken ct)
     {
         List<Guid> memberIds;
+        List<Guid> inviteeIds;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             var room = await LockRoomAsync(roomId, ct);
@@ -264,6 +267,7 @@ internal sealed class RoomsService(
             }
 
             memberIds = await db.Members.Where(m => m.RoomId == roomId).Select(m => m.UserId).ToListAsync(ct);
+            inviteeIds = await db.Invitations.Where(i => i.RoomId == roomId).Select(i => i.InviteeId).ToListAsync(ct);
             await db.Rooms.Where(r => r.Id == roomId).ExecuteDeleteAsync(ct); // memberships, bans, invitations cascade
 
             // Same transaction as the delete (INV-95): the purge (INV-70) cannot be lost, and RoomDeleted is first in
@@ -277,7 +281,10 @@ internal sealed class RoomsService(
             await tx.CommitAsync(ct);
         }
 
+        // Dispatch first: it cuts the members' live subscriptions (INV-68) and must not wait behind a slow push.
         await outbox.DispatchAsync();
+        await pushes.AccessChangedAsync(roomId, memberIds, includeAdmins: false); // the room no longer exists: members only
+        await pushes.InvitationsChangedAsync(roomId, inviteeIds, includeAdmins: false);
         return Result.Ok();
     }
 
@@ -313,9 +320,16 @@ internal sealed class RoomsService(
         }
 
         db.Members.Add(new RoomMember { RoomId = roomId, UserId = me.Value, Role = RoomRole.Member, JoinedAt = clock.GetUtcNow() });
-        await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == me.Value).ExecuteDeleteAsync(ct);
+        var usedInvitations = await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == me.Value).ExecuteDeleteAsync(ct);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        await pushes.AccessChangedAsync(roomId, [me.Value]);
+        if (usedInvitations > 0)
+        {
+            await pushes.InvitationsChangedAsync(roomId, [me.Value]);
+        }
+
         return Result.Ok();
     }
 
@@ -339,7 +353,8 @@ internal sealed class RoomsService(
             await tx.CommitAsync(ct);
         }
 
-        await outbox.DispatchAsync();
+        await outbox.DispatchAsync(); // before the push: a slow push must not delay dropping the subscription (INV-68)
+        await pushes.AccessChangedAsync(roomId, [me.Value]);
         return Result.Ok();
     }
 
@@ -363,6 +378,7 @@ internal sealed class RoomsService(
     /// <summary>INV-65: removal by an admin IS a ban, recorded with <c>banned_by</c> and <c>banned_at</c>.</summary>
     public async Task<Result<Unit>> RemoveMemberAsync(UserId actor, Guid roomId, UserId target, CancellationToken ct)
     {
+        int droppedInvitations;
         await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
             if (await LockRoomAsync(roomId, ct) is null)
@@ -383,7 +399,7 @@ internal sealed class RoomsService(
             }
 
             await db.Members.Where(m => m.RoomId == roomId && m.UserId == target.Value).ExecuteDeleteAsync(ct);
-            await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == target.Value).ExecuteDeleteAsync(ct);
+            droppedInvitations = await db.Invitations.Where(i => i.RoomId == roomId && i.InviteeId == target.Value).ExecuteDeleteAsync(ct);
             // The target has a role, so by RoleOfAsync they are not banned yet.
             db.Bans.Add(new RoomBan { RoomId = roomId, UserId = target.Value, BannedBy = actor.Value, BannedAt = clock.GetUtcNow() });
             await db.SaveChangesAsync(ct);
@@ -392,7 +408,12 @@ internal sealed class RoomsService(
             await tx.CommitAsync(ct);
         }
 
-        await outbox.DispatchAsync();
+        await outbox.DispatchAsync(); // before the pushes: a slow push must not delay cutting the removed user off (INV-68)
+        await pushes.AccessChangedAsync(roomId, [target.Value]);
+        if (droppedInvitations > 0)
+        {
+            await pushes.InvitationsChangedAsync(roomId, [target.Value]);
+        }
         return Result.Ok();
     }
 
@@ -434,9 +455,13 @@ internal sealed class RoomsService(
         }
 
         var removed = await db.Bans.Where(b => b.RoomId == roomId && b.UserId == target.Value).ExecuteDeleteAsync(ct);
-        return removed == 0
-            ? Result.Fail<Unit>(new NotFoundError("rooms.ban_not_found", "The user is not banned from this room."))
-            : Result.Ok();
+        if (removed == 0)
+        {
+            return Result.Fail<Unit>(new NotFoundError("rooms.ban_not_found", "The user is not banned from this room."));
+        }
+
+        await pushes.AccessChangedAsync(roomId, [target.Value]);
+        return Result.Ok();
     }
 
     // ---- admins ---------------------------------------------------------------------------
@@ -478,6 +503,8 @@ internal sealed class RoomsService(
         await db.Members.Where(m => m.RoomId == roomId && m.UserId == target.Value && m.Role != RoomRole.Owner)
             .ExecuteUpdateAsync(s => s.SetProperty(m => m.Role, newRole), ct);
         await tx.CommitAsync(ct);
+
+        await pushes.AccessChangedAsync(roomId, [target.Value]);
         return Result.Ok();
     }
 
@@ -541,6 +568,8 @@ internal sealed class RoomsService(
         });
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
+
+        await pushes.InvitationsChangedAsync(roomId, [target.Id.Value]);
         return Result.Ok();
     }
 
@@ -584,12 +613,20 @@ internal sealed class RoomsService(
     /// <summary>The invitee declines, or the inviter withdraws.</summary>
     public async Task<Result<Unit>> DeleteInvitationAsync(UserId me, Guid invitationId, CancellationToken ct)
     {
-        var removed = await db.Invitations
+        var invitation = await db.Invitations.AsNoTracking()
             .Where(i => i.Id == invitationId && (i.InviteeId == me.Value || i.InviterId == me.Value))
-            .ExecuteDeleteAsync(ct);
-        return removed == 0
-            ? Result.Fail<Unit>(new NotFoundError("rooms.invitation_not_found", "Invitation not found."))
-            : Result.Ok();
+            .Select(i => new { i.RoomId, i.InviteeId })
+            .SingleOrDefaultAsync(ct);
+        var removed = invitation is null
+            ? 0
+            : await db.Invitations.Where(i => i.Id == invitationId).ExecuteDeleteAsync(ct);
+        if (invitation is null || removed == 0)
+        {
+            return Result.Fail<Unit>(new NotFoundError("rooms.invitation_not_found", "Invitation not found."));
+        }
+
+        await pushes.InvitationsChangedAsync(invitation.RoomId, [invitation.InviteeId]);
+        return Result.Ok();
     }
 
     // ---- helpers --------------------------------------------------------------------------

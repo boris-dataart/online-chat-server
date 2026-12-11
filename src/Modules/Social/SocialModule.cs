@@ -18,6 +18,7 @@ public static class SocialModule
         services.AddModuleDbContext<SocialDbContext>(ModuleSchemas.Social);
         services.AddModuleOutbox<SocialDbContext>(configuration);
         services.AddScoped<IDirectChatPolicy, DirectChatPolicy>();
+        services.AddScoped<SocialPushes>();
         services.AddScoped<SocialService>();
         services.AddScoped<IPresenceObserverSource, FriendsPresenceObserverSource>();
         services.AddScoped<IIntegrationEventHandler<UserDeleted>, UserDeletedHandler>();

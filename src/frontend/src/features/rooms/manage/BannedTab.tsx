@@ -19,7 +19,7 @@ export function BannedTab({ room, onChanged }: TabProps) {
   const { rooms } = useApi();
   const load = useCallback(() => rooms.bans(room.id), [rooms, room.id]);
   const { state, reload } = useLoad(load);
-  useAutoRefresh(async () => reload(), { immediate: false });
+  useAutoRefresh(async () => reload(), { immediate: false, pushes: [{ event: 'RoomAccessChanged', roomId: room.id }] });
   const [error, setError] = useState<string>();
   const [busyId, setBusyId] = useState<string | null>(null);
 

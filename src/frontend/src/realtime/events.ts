@@ -1,9 +1,9 @@
 /**
  * ChatHub contract (src/ChatServer.Host/Hubs/ChatHub.cs and the IRealtimeNotifier call sites).
- * Features subscribe through `HubManager.subscribe` / `useHubEvent`. The server pushes nothing for
- * membership, role, ban, invitation or friend-request changes (only the events below), so those
- * lists are refreshed by the data stores instead (ADR-0017). `ReadMarkerMoved` goes to the reader's own
- * user group only (issue #19).
+ * Features subscribe through `HubManager.subscribe` / `useHubEvent`. Membership, role, ban, invitation and
+ * friend-request changes are pushed only as "re-read" hints (`RoomAccessChanged`, `InvitationsChanged`,
+ * `FriendRequestsChanged`, ADR-0022); the data stores still refetch on focus, reconnect and a timer (ADR-0017), which
+ * repairs a lost push. `ReadMarkerMoved` goes to the reader's own user group only (ADR-0021).
  */
 export const HubMethods = {
   reportActivity: 'ReportActivity',
@@ -17,6 +17,9 @@ export const HubEvents = {
   messageDeleted: 'MessageDeleted',
   messageNotification: 'MessageNotification',
   readMarkerMoved: 'ReadMarkerMoved',
+  roomAccessChanged: 'RoomAccessChanged',
+  invitationsChanged: 'InvitationsChanged',
+  friendRequestsChanged: 'FriendRequestsChanged',
   conversationStateChanged: 'ConversationStateChanged',
   conversationDeleted: 'ConversationDeleted',
   presenceChanged: 'PresenceChanged',
@@ -53,6 +56,12 @@ export interface HubEventPayloads {
   MessageNotification: { conversationId: string; messageId: number; authorId: string };
   /** The user's read marker moved forward in another tab, browser or device (or this one). Sent to that user only. */
   ReadMarkerMoved: { conversationId: string; lastReadMessageId: number };
+  /** My membership, role or ban in a room changed, or (for an owner or admin) the room's member list did. Says only "re-read" (ADR-0022). */
+  RoomAccessChanged: { roomId: string };
+  /** An invitation addressed to me, or (for an owner or admin) one of the room's pending invitations, changed. */
+  InvitationsChanged: { roomId: string };
+  /** A friend request, a friendship or a ban involving me changed: re-read contacts. */
+  FriendRequestsChanged: Record<string, never>;
   ConversationStateChanged: { conversationId: string };
   ConversationDeleted: { conversationId: string };
   PresenceChanged: { userId: string; status: PresenceStatus };

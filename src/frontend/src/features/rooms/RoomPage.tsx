@@ -27,7 +27,7 @@ function RoomScreen({ roomId }: { roomId: string }) {
   const { refresh: refreshRooms } = useRooms();
   const load = useCallback(() => rooms.get(roomId), [rooms, roomId]);
   const { state, reload } = useLoad(load);
-  useAutoRefresh(async () => reload(), { immediate: false });
+  useAutoRefresh(async () => reload(), { immediate: false, pushes: [{ event: 'RoomAccessChanged', roomId }] });
 
   // The API does not say why my role became None (it never reveals a ban), but I can see it change: if I was a
   // member of this room a moment ago, I lost my place (removed, which is also a ban, or left in another tab).
@@ -131,7 +131,7 @@ function MemberRoom({ room, reloadRoom }: { room: RoomView; reloadRoom: () => vo
 
   const loadMembers = useCallback(() => rooms.members(room.id), [rooms, room.id]);
   const { state: membersState, reload: reloadMembers } = useLoad(loadMembers);
-  useAutoRefresh(async () => reloadMembers(), { immediate: false });
+  useAutoRefresh(async () => reloadMembers(), { immediate: false, pushes: [{ event: 'RoomAccessChanged', roomId: room.id }] });
   const loadConversation = useCallback(() => messaging.openRoomConversation(room.id), [messaging, room.id]);
   const { state: chatState, reload: reloadChat } = useLoad(loadConversation);
   useAutoRefresh(async () => (chatState.status === 'error' ? reloadChat() : undefined), { immediate: false });
