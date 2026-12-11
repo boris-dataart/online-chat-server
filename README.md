@@ -19,6 +19,7 @@ Open **http://localhost:8081** and register an account. The first build takes a 
 | API | http://localhost:8081/api/… or http://localhost:8080/api/… | the :8081 route is what the browser uses (one origin) |
 | SignalR hub | `/hubs/chat` on :8081 or :8080 (WebSocket) | real-time messages and presence |
 | Health | http://localhost:8080/health/live and `/health/ready` | |
+| Mail catcher | http://localhost:8025 | Mailpit shows the emails the app sends (password-reset links); nothing is delivered |
 
 PostgreSQL is not published to the host, so it never clashes with a local Postgres.
 To reach it with psql or an IDE, add the opt-in override:
@@ -47,6 +48,7 @@ More detail: [C4 diagrams](docs/architecture/README.md), [decisions (ADRs)](docs
 
 - **TLS.** The session cookie is always `Secure`. It works on `http://localhost` in Chrome and Firefox; any other host needs HTTPS in front of the `web` container.
 - **Rate limits.** Sign-in, register, password reset, password change and account delete are limited per client IP (`RateLimiting:*`, defaults in `docker-compose.yml`, documented in `.env.example`); the request over the limit gets 429 with `Retry-After`. On Docker Desktop all browsers share the gateway address, so the budgets are shared too and the defaults are generous. There is no per-account lockout.
+- **Email.** Password-reset mail is queued in the database and sent over SMTP. By default it goes to the bundled Mailpit (read it at http://localhost:8025). For real delivery set `EMAIL_SMTP_HOST`, `EMAIL_SMTP_PORT`, `EMAIL_SMTP_SECURITY`, `EMAIL_SMTP_USER`, `EMAIL_SMTP_PASSWORD`, `EMAIL_FROM` and `EMAIL_PUBLIC_BASE_URL` (the address users open, for the link in the mail) in `.env`, and publish SPF, DKIM and DMARC records for the sender's domain, or the mail lands in spam. A host with no SMTP host configured refuses to start ([ADR-0028](docs/adr/0028-email-delivery.md)).
 - **Client IP.** The server trusts `X-Forwarded-For` only from the host in `ForwardedHeaders:TrustedProxy` (`web` in compose). On Docker Desktop the Sessions screen shows the Docker gateway address, and behind a further proxy it shows that proxy's address.
 
 Both are deliberate ([ADR-0020](docs/adr/0020-accepted-trade-offs.md)). Open work is tracked as GitHub issues labelled `gap`.

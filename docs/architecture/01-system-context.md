@@ -9,12 +9,12 @@ C4Context
 
     System(chat, "Online Chat Server", "Classic web chat: rooms, personal messages, contacts, presence, attachments, persistent history.")
 
-    System_Ext(mail, "Email delivery", "Password-reset links. Phase 1: logged by the server instead of sent.")
+    System_Ext(mail, "SMTP relay", "Password-reset links, sent from the Identity outbox. Mailpit in docker compose, a provider relay in production (ADR-0028).")
     System_Ext(xmpp, "Jabber / XMPP clients and federated servers", "Deferred (spec §6, ADR-0010).")
 
     Rel(user, chat, "Uses", "HTTPS + WebSocket (SignalR)")
     Rel(admin, chat, "Moderates", "HTTPS")
-    Rel(chat, mail, "Sends reset links", "SMTP (future)")
+    Rel(chat, mail, "Sends reset links", "SMTP")
     Rel(xmpp, chat, "Connects / federates", "XMPP (future)")
 
     UpdateLayoutConfig($c4ShapeInRow="2", $c4BoundaryInRow="1")

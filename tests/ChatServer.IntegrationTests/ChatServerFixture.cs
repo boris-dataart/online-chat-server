@@ -42,6 +42,10 @@ public sealed class ChatServerFixture : IAsyncLifetime
             // Delivery is inline after each commit. The polling loop stays off so tests that assert on pending outbox rows are deterministic;
             // OutboxTests starts it explicitly.
             b.UseSetting("Outbox:BackgroundEnabled", "false");
+            // Mail stays in memory (DevEmailOutbox); the real SMTP path has its own tests (EmailDeliveryTests).
+            b.UseSetting("Email:Provider", "Dev");
+            b.UseSetting("Email:From", "Chat <no-reply@chat.test>");
+            b.UseSetting("Email:PublicBaseUrl", "https://chat.test");
             // Every test signs in from loopback; AuthRateLimitingTests switches the limiter on with small limits (INV-98).
             b.UseSetting("RateLimiting:Enabled", "false");
             // Likewise the unused-session sweep: tests seed sessions the sweep would count as unused, and drive it by hand.

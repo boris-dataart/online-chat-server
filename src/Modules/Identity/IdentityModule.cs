@@ -2,6 +2,7 @@ using ChatServer.Modules.Identity.Application;
 using ChatServer.Modules.Identity.Infrastructure.Authentication;
 using ChatServer.Modules.Identity.Infrastructure.Persistence;
 using ChatServer.Shared.Contracts;
+using ChatServer.Shared.Events;
 using ChatServer.Shared.Modules;
 using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Persistence;
@@ -23,7 +24,17 @@ public static class IdentityModule
 
         services.AddSingleton<PasswordHashing>();
         services.AddSingleton<DevEmailOutbox>();
-        services.AddScoped<IEmailSender, DevEmailSender>();
+        services.AddOptions<EmailOptions>().Bind(configuration.GetSection(EmailOptions.Section)).ValidateOnStart();
+        services.AddSingleton<IValidateOptions<EmailOptions>, EmailOptionsValidator>();
+        services.AddScoped<DevEmailSender>();
+        services.AddScoped<SmtpEmailSender>();
+        services.AddScoped<IEmailSender>(sp => sp.GetRequiredService<IOptions<EmailOptions>>().Value.Provider switch
+        {
+            EmailProvider.Dev => sp.GetRequiredService<DevEmailSender>(),
+            EmailProvider.Smtp => sp.GetRequiredService<SmtpEmailSender>(),
+            _ => throw new InvalidOperationException("Unknown Email:Provider."),
+        });
+        services.AddScoped<IIntegrationEventHandler<PasswordResetRequested>, PasswordResetRequestedHandler>();
         services.AddScoped<AccountService>();
         services.AddScoped<SessionRevocations>();
         services.AddScoped<SessionService>();

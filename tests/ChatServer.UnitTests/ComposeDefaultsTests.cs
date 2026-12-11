@@ -73,6 +73,26 @@ public sealed partial class ComposeDefaultsTests
     }
 
     [Fact]
+    public void INV100_default_compose_sends_mail_to_the_bundled_mailpit_and_documents_every_email_variable()
+    {
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+        var env = File.ReadAllText(Path.Combine(RepositoryRoot(), ".env.example"));
+
+        Assert.Contains("\n  mailpit:", compose, StringComparison.Ordinal);
+        Assert.Contains("Email__Provider: Smtp", compose, StringComparison.Ordinal);
+        Assert.Contains("Email__Smtp__Host: ${EMAIL_SMTP_HOST:-mailpit}", compose, StringComparison.Ordinal);
+        Assert.DoesNotContain("Email__Provider: Dev", compose, StringComparison.Ordinal);
+        foreach (var variable in new[]
+        {
+            "EMAIL_FROM", "EMAIL_PUBLIC_BASE_URL", "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT", "EMAIL_SMTP_SECURITY",
+            "EMAIL_SMTP_USER", "EMAIL_SMTP_PASSWORD", "MAILPIT_HTTP_PORT",
+        })
+        {
+            Assert.Contains($"\n{variable}=", env, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
     public void INV90_web_service_has_a_defaulted_port_and_waits_for_a_healthy_chatserver()
     {
         var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));

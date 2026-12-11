@@ -41,6 +41,16 @@ services:
       Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
       Outbox__RetentionHours: ${OUTBOX_RETENTION_HOURS:-168}
       Outbox__InboxRetentionHours: ${OUTBOX_INBOX_RETENTION_HOURS:-336}
+      # Outgoing mail (ADR-0028). Defaults deliver to the bundled Mailpit; for a real relay set EMAIL_SMTP_* and EMAIL_FROM
+      # in .env. A deployment with no relay host refuses to start instead of silently sending nothing (INV-100).
+      Email__Provider: Smtp
+      Email__From: ${EMAIL_FROM:-Chat <no-reply@chat.localhost>}
+      Email__PublicBaseUrl: ${EMAIL_PUBLIC_BASE_URL:-http://localhost:8081}
+      Email__Smtp__Host: ${EMAIL_SMTP_HOST:-mailpit}
+      Email__Smtp__Port: ${EMAIL_SMTP_PORT:-1025}
+      Email__Smtp__Security: ${EMAIL_SMTP_SECURITY:-None}
+      Email__Smtp__User: ${EMAIL_SMTP_USER:-}
+      Email__Smtp__Password: ${EMAIL_SMTP_PASSWORD:-}
       Sessions__ExpiryCheckIntervalMs: ${SESSIONS_EXPIRY_CHECK_INTERVAL_MS:-30000}
       # A session that authenticates no request this long after sign-in (cookie refused by the browser) is deleted (spec 2.2.4).
       Sessions__UnusedSessionTtlMinutes: ${SESSIONS_UNUSED_TTL_MINUTES:-10}
@@ -66,6 +76,19 @@ services:
       timeout: 5s
       retries: 12
       start_period: 20s
+
+  # Catches every email the app sends and shows it at http://localhost:8025 (nothing is delivered). Replace it for real
+  # delivery by pointing EMAIL_SMTP_HOST at your relay (see .env.example, ADR-0028).
+  mailpit:
+    image: axllent/mailpit:v1.35
+    restart: unless-stopped
+    ports:
+      - "${MAILPIT_HTTP_PORT:-8025}:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   # Web client (ADR-0016): nginx serves the SPA and proxies /api and /hubs to chatserver (one origin).
   web:

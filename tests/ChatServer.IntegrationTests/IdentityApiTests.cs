@@ -422,7 +422,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
         (await Post("/api/identity/password-reset/request", new { email })).Dispose();
-        var token = ResetTokenSentTo(email);
+        var token = await ResetTokenSentToAsync(email);
 
         var responses = await Task.WhenAll(Enumerable.Range(0, 5)
             .Select(i => Post("/api/identity/password-reset/confirm", new { token, newPassword = $"Reset-pass-{i}-xyz" })));
@@ -481,7 +481,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
 
         using var request = await Post("/api/identity/password-reset/request", new { email });
         Assert.Equal(HttpStatusCode.Accepted, request.StatusCode);
-        var token = ResetTokenSentTo(email);
+        var token = await ResetTokenSentToAsync(email);
 
         using var confirm = await Post("/api/identity/password-reset/confirm", new { token, newPassword = "Reset-pass-123" });
         Assert.Equal(HttpStatusCode.NoContent, confirm.StatusCode);
@@ -502,7 +502,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
         (await Post("/api/identity/password-reset/request", new { email })).Dispose();
-        var token = ResetTokenSentTo(email);
+        var token = await ResetTokenSentToAsync(email);
 
         (await Post("/api/identity/password-reset/confirm", new { token, newPassword = "Reset-pass-123" })).Dispose();
         using var again = await Post("/api/identity/password-reset/confirm", new { token, newPassword = "Another-pass-456" });
@@ -517,7 +517,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
         (await Post("/api/identity/password-reset/request", new { email })).Dispose();
-        var token = ResetTokenSentTo(email);
+        var token = await ResetTokenSentToAsync(email);
 
         var plainStored = await fx.ScalarAsync<long>("SELECT count(*) FROM identity.password_reset_tokens WHERE token_hash = $1", System.Text.Encoding.UTF8.GetBytes(token));
         Assert.Equal(0L, plainStored);
@@ -536,6 +536,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         using var response = await Post("/api/identity/password-reset/request", new { email });
 
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        await fx.Factory.Services.DrainAsync();
         Assert.DoesNotContain(Outbox().Messages, m => m.To == email);
     }
 
@@ -545,7 +546,7 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
         var (email, name) = NewIdentity();
         await RegisterAsync(email, name);
         (await Post("/api/identity/password-reset/request", new { email })).Dispose();
-        var first = ResetTokenSentTo(email);
+        var first = await ResetTokenSentToAsync(email);
         (await Post("/api/identity/password-reset/request", new { email })).Dispose();
 
         using var response = await Post("/api/identity/password-reset/confirm", new { token = first, newPassword = "Reset-pass-123" });
@@ -654,8 +655,10 @@ public sealed partial class IdentityApiTests(ChatServerFixture fx)
 
     private DevEmailOutbox Outbox() => fx.Factory.Services.GetRequiredService<DevEmailOutbox>();
 
-    private string ResetTokenSentTo(string email)
+    /// <summary>The request only enqueues the mail (INV-99), so deliver what is due before reading the in-memory outbox.</summary>
+    private async Task<string> ResetTokenSentToAsync(string email)
     {
+        await fx.Factory.Services.DrainAsync();
         var message = Outbox().Messages.Last(m => m.To == email);
         var match = ResetTokenPattern().Match(message.Body);
         Assert.True(match.Success, "reset email carries a token");

@@ -154,6 +154,7 @@ Commit, push and open the PR only once the user has asked you to ship the slice 
 
 `docker-compose.yml` gives every variable a default; `.env.example` documents the overrides and lists the ASP.NET configuration keys; `.env` is gitignored.
 Startup validation rejects limits above the spec.
+Outgoing mail (ADR-0028): `Email:*` defaults to real SMTP, so a host with no `Email:Smtp:Host` refuses to start (INV-100). Compose points it at the bundled Mailpit (UI on :8025); `Email:Provider=Dev` is for `appsettings.Development.json` and tests only.
 
 ## Current phase
 

@@ -32,3 +32,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0025](0025-former-contacts-list.md) | List frozen personal chats with former friends: Messaging lists, Social answers in one batch (`GetStandingsAsync`); the reason is the viewer's own | Accepted |
 | [0026](0026-auth-rate-limiting.md) | Per-client-IP rate limits on authentication endpoints: own fixed-window limiter on `TimeProvider`, Host middleware after the proxy headers | Accepted |
 | [0027](0027-close-hub-connections-on-session-expiry.md) | Close open hub connections when their session expires: periodic check of open connections' sessions, `IOpenConnectionSessions` (supersedes the last consequence of 0012) | Accepted |
+| [0028](0028-email-delivery.md) | Email over SMTP (MailKit) through the Identity outbox; Mailpit in compose; `Email:Provider` defaults to `Smtp` so an unconfigured host refuses to start | Accepted |

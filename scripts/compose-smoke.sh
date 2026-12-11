@@ -2,7 +2,7 @@
 # INV-90: `docker compose up` from the repo root works with no .env. This is the single definition of the
 # `compose-smoke` CI job; run it locally when compose, a Dockerfile, nginx.conf, configuration defaults or a
 # module schema changed. A local .env is moved aside for the run and restored afterwards.
-# Probes: Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101), six schemas.
+# Probes: reset email via Mailpit, Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101), six schemas.
 set -uo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
@@ -75,5 +75,24 @@ ws=$(curl --silent --output /dev/null --write-out '%{http_code}' --max-time 5 -b
 rm -f "$jar"
 test "$ws" = "101" || fail "WebSocket upgrade answered $ws, expected 101"
 ok "WebSocket upgrade through the proxy (101)"
+
+# ADR-0028, INV-99: a reset request is queued in the database and sent over SMTP to the bundled Mailpit, with an absolute link.
+mail="reset$RANDOM@example.com"
+curl --fail --silent --show-error -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$mail\",\"username\":\"reset$RANDOM\",\"password\":\"Passw0rd!Passw0rd\"}" \
+  http://localhost:8081/api/identity/register --output /dev/null || fail "register for reset"
+curl --fail --silent --show-error -H 'Content-Type: application/json' -d "{\"email\":\"$mail\"}" \
+  http://localhost:8081/api/identity/password-reset/request --output /dev/null || fail "password-reset request"
+body=""
+for _ in $(seq 1 30); do
+  body=$(curl --silent "http://localhost:8025/api/v1/search?query=to:$mail" || true)
+  grep -q '"messages_count":1' <<<"$body" && break
+  sleep 1
+done
+grep -q '"messages_count":1' <<<"$body" || fail "no reset email reached Mailpit within 30 s"
+id=$(sed -n 's/.*"ID":"\([^"]*\)".*/\1/p' <<<"$body" | head -1)
+text=$(curl --fail --silent --show-error "http://localhost:8025/api/v1/message/$id") || fail "read the reset email"
+grep -q 'http://localhost:8081/reset-password?token=' <<<"$text" || fail "the reset email has no absolute link"
+ok "reset email delivered to Mailpit with an absolute link"
 
 echo "compose smoke passed"
