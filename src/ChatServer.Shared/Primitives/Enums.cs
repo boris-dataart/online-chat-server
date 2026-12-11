@@ -40,3 +40,20 @@ public enum DirectChatState
     /// <summary>A user-to-user ban exists in either direction: history visible but frozen.</summary>
     Frozen = 2,
 }
+
+/// <summary>
+/// A personal chat as one of its two users may be told about it (ADR-0025). The zero value is <see cref="Ended"/>, so a
+/// defaulted or unknown value is read-only and never promoted to a friendship (INV-52).
+/// </summary>
+public enum DirectChatStanding
+{
+    /// <summary>
+    /// Not friends any more, or the peer banned the viewer. The two are one value on purpose: the banned user must not learn
+    /// who ended it (INV-41, ADR-0022).
+    /// </summary>
+    Ended = 0,
+    /// <summary>Friends and neither side banned the other.</summary>
+    Friends = 1,
+    /// <summary>The viewer banned the peer (whatever the peer did).</summary>
+    BlockedByViewer = 2,
+}

@@ -27,3 +27,4 @@ Don't rewrite an accepted ADR: supersede it with a new one and link the two.
 | [0020](0020-accepted-trade-offs.md) | Accepted trade-offs of the first release (the Known gaps that are deliberate, with reopen conditions) | Accepted |
 | [0021](0021-read-marker-push.md) | Push read-marker moves to the reader's own user group (supersedes the read-marker part of 0018) | Accepted |
 | [0022](0022-membership-and-contacts-push.md) | Push room-access, invitation and friend-request changes as "re-read" hints (supersedes the no-push part of 0017) | Accepted |
+| [0025](0025-former-contacts-list.md) | List frozen personal chats with former friends: Messaging lists, Social answers in one batch (`GetStandingsAsync`); the reason is the viewer's own | Accepted |

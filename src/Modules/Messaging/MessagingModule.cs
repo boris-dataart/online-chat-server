@@ -19,6 +19,7 @@ public static class MessagingModule
         services.AddModuleOutbox<MessagingDbContext>(configuration);
         services.AddScoped<IConversationAccessQuery, ConversationAccessQuery>();
         services.AddScoped<MessageService>();
+        services.AddScoped<FormerContactsService>();
         services.AddScoped<IIntegrationEventHandler<RoomDeleted>, RoomDeletedHandler>();
         services.AddScoped<IIntegrationEventHandler<ConversationDeleted>, ConversationDeletedFeedCloser>();
         services.AddScoped<IIntegrationEventHandler<RoomMemberRemoved>, RoomMemberRemovedHandler>();

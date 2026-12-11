@@ -31,7 +31,9 @@ type Status = { tone: 'success' | 'error'; text: string } | null;
 export function ContactsPage() {
   const { social } = useApi();
   const contacts = useContacts();
-  const { friends, incoming, outgoing, bans, refresh } = contacts;
+  const { friends, incoming, outgoing, bans, former, refresh } = contacts;
+  // A user I blocked is listed under Blocked users, with Unblock; this section is for the others.
+  const formerFriends = former.filter((f) => f.reason === 'no_longer_friends');
   /** An empty list means "none" only after a load succeeded; before that the page-level status speaks. */
   const none = (text: string) => (contacts.loaded ? <p className={layout.muted}>{text}</p> : null);
   const statusOf = useWatchedPresence('contacts-page', friends.map((f) => f.userId));
@@ -223,6 +225,46 @@ export function ContactsPage() {
           ) : null}
         </section>
 
+        <section className={layout.section} aria-labelledby="former-title">
+          <h2 id="former-title" className={layout.sectionTitle}>
+            Former contacts
+          </h2>
+          <p className={layout.muted}>
+            People you are no longer friends with. The chat history is kept, read-only, and is also in the sidebar.
+          </p>
+          {formerFriends.length === 0 ? none('No former friends with a chat.') : null}
+          {formerFriends.length > 0 ? (
+            <div className={layout.tableWrap}>
+              <table className={layout.table}>
+                <thead>
+                  <tr>
+                    <th scope="col">Username</th>
+                    <th scope="col">
+                      <span className="visually-hidden">Actions</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {formerFriends.map((contact) => (
+                    <tr key={contact.userId}>
+                      <td className={layout.nameCell}>
+                        <Truncate text={contact.username} />
+                      </td>
+                      <td>
+                        <div className={layout.actions}>
+                          <Link to={`/direct/${contact.userId}`} aria-label={`View chat history with ${contact.username}`}>
+                            View history
+                          </Link>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : null}
+        </section>
+
         <section className={layout.section} aria-labelledby="blocked-title">
           <h2 id="blocked-title" className={layout.sectionTitle}>
             Blocked users
@@ -246,8 +288,8 @@ export function ContactsPage() {
           }}
         >
           <p>
-            Remove <strong>{pending.friend.username}</strong> from your friends? Your personal chat stays visible but becomes
-            read-only until you are friends again.
+            Remove <strong>{pending.friend.username}</strong> from your friends? Your personal chat stays under Former contacts but
+            becomes read-only until you are friends again.
           </p>
         </ConfirmDialog>
       ) : null}

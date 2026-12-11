@@ -6,7 +6,7 @@ import type { AttachmentsApi } from '../api/attachments';
 import { ApiContext, type ApiClient } from '../api/client';
 import { ApiError } from '../api/errors';
 import type { CurrentUser, IdentityApi, SessionInfo } from '../api/identity';
-import type { ConversationDto, MessagingApi } from '../api/messaging';
+import type { ConversationDto, FormerContactReason, FormerContactView, MessagingApi } from '../api/messaging';
 import type { PresenceApi } from '../api/presence';
 import type { MemberView, RoomView, RoomsApi } from '../api/rooms';
 import type { BanView, FriendRequestView, FriendView, SocialApi } from '../api/social';
@@ -98,6 +98,7 @@ export function createFakeApi(user: CurrentUser | null = null): FakeApi {
     remove: vi.fn<MessagingApi['remove']>().mockResolvedValue(undefined),
     markRead: vi.fn<MessagingApi['markRead']>().mockResolvedValue(undefined),
     unread: vi.fn<MessagingApi['unread']>().mockResolvedValue({ conversations: [] }),
+    formerContacts: vi.fn<MessagingApi['formerContacts']>().mockResolvedValue([]),
   } as Mocked<MessagingApi>;
   const attachments = {
     upload: vi.fn<AttachmentsApi['upload']>().mockImplementation((_conversationId, file) =>
@@ -173,8 +174,16 @@ export function pagedHistory(count: number, conversationId = 'c-1') {
   };
 }
 
-export function directChat(userId: string, access: ConversationDto['access'] = 'readwrite'): ConversationDto {
-  return { id: `c-direct-${userId}`, kind: 'direct', roomId: null, otherUserId: userId, access };
+export function directChat(
+  userId: string,
+  access: ConversationDto['access'] = 'readwrite',
+  reason?: FormerContactReason | null,
+): ConversationDto {
+  return { id: `c-direct-${userId}`, kind: 'direct', roomId: null, otherUserId: userId, access, ...(reason !== undefined ? { reason } : {}) };
+}
+
+export function formerContact(userId: string, username: string, reason: FormerContactReason = 'no_longer_friends'): FormerContactView {
+  return { conversationId: `c-direct-${userId}`, userId, username, reason };
 }
 
 export function room(overrides: Partial<RoomView> = {}): RoomView {

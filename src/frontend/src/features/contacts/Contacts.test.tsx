@@ -2,7 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { ApiError } from '../../api/errors';
-import { alice, createFakeApi, createFakeHub, directChat, friend, friendRequest, renderApp, userBan } from '../../test/fakeApi';
+import { alice, createFakeApi, createFakeHub, directChat, formerContact, friend, friendRequest, renderApp, userBan } from '../../test/fakeApi';
 
 describe('Contacts page', () => {
   it('INV40_a_friend_request_is_sent_by_username_and_waits_for_the_recipient', async () => {
@@ -124,6 +124,31 @@ describe('Contacts page', () => {
     expect(api.social.unban).toHaveBeenCalledWith('u-bob');
   });
 
+  it('INV42_the_Contacts_page_lists_former_friends_with_a_link_to_the_kept_history', async () => {
+    const api = createFakeApi(alice);
+    api.messaging.formerContacts.mockResolvedValue([
+      formerContact('u-dave', 'dave', 'no_longer_friends'),
+      formerContact('u-gone', 'Deleted user', 'no_longer_friends'),
+      formerContact('u-erin', 'erin', 'blocked'),
+    ]);
+    api.social.bans.mockResolvedValue([userBan('u-erin', 'erin')]);
+    renderApp(api, '/contacts');
+
+    const section = (await screen.findByRole('heading', { name: 'Former contacts' })).closest('section') as HTMLElement;
+    expect(await within(section).findByText('dave')).toBeInTheDocument();
+    expect(within(section).getByRole('link', { name: 'View chat history with dave' })).toHaveAttribute('href', '/direct/u-dave');
+    expect(within(section).getByText('Deleted user')).toBeInTheDocument();
+    // A user I blocked stays in Blocked users, with its Unblock action, and is not listed twice.
+    expect(within(section).queryByText('erin')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unblock erin' })).toBeInTheDocument();
+  });
+
+  it('INV42_the_Contacts_page_says_none_when_there_are_no_former_friends', async () => {
+    renderApp(createFakeApi(alice), '/contacts');
+
+    expect(await screen.findByText('No former friends with a chat.')).toBeInTheDocument();
+  });
+
   it('INV04_friends_show_presence_as_glyph_and_word', async () => {
     const api = createFakeApi(alice);
     api.social.friends.mockResolvedValue([friend('u-bob', 'bob', 'online'), friend('u-carol', 'carol', 'afk')]);
@@ -183,6 +208,68 @@ describe('Personal chat', () => {
     expect(banner).toHaveTextContent('you are no longer friends or one of you has blocked the other');
     expect(await screen.findByText('hello there')).toBeInTheDocument();
     expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled();
+  });
+
+  it('INV42_the_banner_for_no_longer_friends_names_the_reason_and_the_way_back', async () => {
+    const api = createFakeApi(alice);
+    api.messaging.openDirect.mockResolvedValue(directChat('u-bob', 'readonly', 'no_longer_friends'));
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-bob', 'bob')]);
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
+    renderApp(api, '/direct/u-bob');
+
+    const banner = await screen.findByRole('status', { name: 'Chat state' });
+    expect(banner).toHaveTextContent('You and bob are no longer friends. The history is kept but nobody can add, edit or delete messages.');
+    expect(banner).not.toHaveTextContent('blocked');
+    expect(within(banner).getByRole('link', { name: 'Contacts' })).toHaveAttribute('href', '/contacts');
+    expect(await screen.findByText('hello there')).toBeInTheDocument();
+    const composer = screen.getByRole('textbox', { name: 'Message' });
+    expect(composer).toBeDisabled();
+    expect(composer).toHaveAccessibleDescription('You and bob are no longer friends. This chat is read-only.');
+  });
+
+  it('INV41_the_banner_for_a_block_comes_from_the_reason', async () => {
+    const api = createFakeApi(alice);
+    api.social.bans.mockResolvedValue([userBan('u-bob', 'bob')]);
+    api.messaging.openDirect.mockResolvedValue(directChat('u-bob', 'readonly', 'blocked'));
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-bob', 'bob', 'blocked')]);
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
+    renderApp(api, '/direct/u-bob');
+
+    const banner = await screen.findByRole('status', { name: 'Chat state' });
+    expect(banner).toHaveTextContent('You blocked bob.');
+    expect(banner).toHaveTextContent('does not restore the friendship');
+    await screen.findByText('hello there');
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveAccessibleDescription('You blocked bob. This chat is read-only.');
+  });
+
+  it('INV41_the_banner_follows_an_unblock_without_a_reload', async () => {
+    const hub = createFakeHub();
+    const api = createFakeApi(alice);
+    api.social.bans.mockResolvedValue([userBan('u-bob', 'bob')]);
+    api.messaging.openDirect.mockResolvedValue(directChat('u-bob', 'readonly', 'blocked'));
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-bob', 'bob', 'blocked')]);
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
+    renderApp(api, '/direct/u-bob', hub);
+    expect(await screen.findByRole('status', { name: 'Chat state' })).toHaveTextContent('You blocked bob.');
+
+    // Unblocking pushes no ConversationStateChanged, only FriendRequestsChanged: the open chat still holds reason "blocked".
+    api.social.bans.mockResolvedValue([]);
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-bob', 'bob', 'no_longer_friends')]);
+    act(() => hub.emit('FriendRequestsChanged', {}));
+
+    await waitFor(() => expect(screen.getByRole('status', { name: 'Chat state' })).toHaveTextContent('You and bob are no longer friends.'));
+    expect(screen.getByRole('status', { name: 'Chat state' })).not.toHaveTextContent('You blocked');
+  });
+
+  it('INV25_a_chat_with_a_deleted_user_opens_read_only_under_the_tombstone_name', async () => {
+    const api = createFakeApi(alice);
+    api.messaging.openDirect.mockResolvedValue(directChat('u-gone', 'readonly', 'no_longer_friends'));
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-gone', 'Deleted user')]);
+    api.messaging.history.mockResolvedValue({ messages: history, nextBefore: null });
+    renderApp(api, '/direct/u-gone');
+
+    expect(await screen.findByRole('heading', { name: 'Deleted user' })).toBeInTheDocument();
+    expect(await screen.findByRole('status', { name: 'Chat state' })).toHaveTextContent('You and Deleted user are no longer friends.');
   });
 
   it('INV41_a_ban_pushed_over_the_hub_freezes_the_open_chat_without_reloading_the_page', async () => {
@@ -245,6 +332,32 @@ describe('Personal chat', () => {
 
     expect(await screen.findByText(/You can message only friends/)).toBeInTheDocument();
     expect(within(screen.getByRole('alert')).getByRole('link', { name: 'Contacts' })).toHaveAttribute('href', '/contacts');
+  });
+});
+
+describe('Contacts: a failing former-contacts call', () => {
+  it('INV42_a_failing_former_contacts_call_does_not_hide_friends_requests_or_bans', async () => {
+    const api = createFakeApi(alice);
+    api.social.friends.mockResolvedValue([friend('u-bob', 'bob')]);
+    api.social.bans.mockResolvedValue([userBan('u-erin', 'erin')]);
+    api.messaging.formerContacts.mockRejectedValue(new ApiError(500, { code: 'former_contacts_unavailable' }));
+    renderApp(api, '/contacts');
+
+    expect(await screen.findByRole('button', { name: 'Remove bob from friends' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Unblock erin' })).toBeInTheDocument();
+  });
+});
+
+describe('Contacts: lists that overlap', () => {
+  it('INV42_a_user_in_both_reads_is_listed_once_as_a_friend', async () => {
+    const api = createFakeApi(alice);
+    api.social.friends.mockResolvedValue([friend('u-bob', 'bob')]);
+    api.messaging.formerContacts.mockResolvedValue([formerContact('u-bob', 'bob')]);
+    renderApp(api, '/contacts');
+
+    expect(await screen.findByRole('button', { name: 'Remove bob from friends' })).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'View chat history with bob' })).not.toBeInTheDocument();
+    expect(screen.getByText('No former friends with a chat.')).toBeInTheDocument();
   });
 });
 

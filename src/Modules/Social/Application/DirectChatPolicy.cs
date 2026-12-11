@@ -28,4 +28,35 @@ internal sealed class DirectChatPolicy(SocialDbContext db) : IDirectChatPolicy
 
         return friends ? DirectChatState.Active : DirectChatState.NotFriends;
     }
+
+    public async Task<IReadOnlyDictionary<UserId, DirectChatStanding>> GetStandingsAsync(
+        UserId viewer, IReadOnlyCollection<UserId> peers, CancellationToken cancellationToken)
+    {
+        var me = viewer.Value;
+        var ids = peers.Select(p => p.Value).Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<UserId, DirectChatStanding>();
+        }
+
+        var bannedByMe = (await db.UserBans.AsNoTracking()
+            .Where(b => b.BannerId == me && ids.Contains(b.BannedId))
+            .Select(b => b.BannedId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+        var banningMe = (await db.UserBans.AsNoTracking()
+            .Where(b => b.BannedId == me && ids.Contains(b.BannerId))
+            .Select(b => b.BannerId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+        var friends = (await db.Friendships.AsNoTracking()
+            .Where(f => (f.UserLowId == me && ids.Contains(f.UserHighId)) || (f.UserHighId == me && ids.Contains(f.UserLowId)))
+            .Select(f => f.UserLowId == me ? f.UserHighId : f.UserLowId)
+            .ToListAsync(cancellationToken)).ToHashSet();
+
+        // A ban in either direction wins over a friendship, as in GetStateAsync.
+        return ids.ToDictionary(
+            id => new UserId(id),
+            id => bannedByMe.Contains(id) ? DirectChatStanding.BlockedByViewer
+                : !banningMe.Contains(id) && friends.Contains(id) ? DirectChatStanding.Friends
+                : DirectChatStanding.Ended);
+    }
 }

@@ -157,6 +157,6 @@ Startup validation rejects limits above the spec.
 
 ## Current phase
 
-Phases 1 and 2 are done; Phase 3 (web UI, `src/frontend/`, ADR-0016) has slices 1 to 4 done. Open work and the "Next" list: [`docs/roadmap.md`](docs/roadmap.md).
+Phases 1 and 2 are done; Phase 3 (web UI, `src/frontend/`, ADR-0016) has slices 1 to 5 done. Open work and the "Next" list: [`docs/roadmap.md`](docs/roadmap.md).
 Every open "Known gaps" bullet in `docs/invariants.md` links its GitHub issue (label `gap`); deliberate ones are under "Accepted trade-offs" (ADR-0020).
 Out of scope until the core is complete: Jabber/XMPP (ADR-0010).

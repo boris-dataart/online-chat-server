@@ -194,3 +194,20 @@ internal sealed class UnreadEndpoint(MessageService service) : EndpointWithoutRe
         await Send.OkAsync(await service.UnreadAsync(me, ct), ct);
     }
 }
+
+internal sealed class FormerContactsEndpoint(FormerContactsService service) : EndpointWithoutRequest<FormerContactsDto>
+{
+    public override void Configure() => Get("/api/messaging/former-contacts");
+
+    public override async Task HandleAsync(CancellationToken ct)
+    {
+        if (User.TryGetCallerId() is not { } me)
+        {
+            await Send.ResultAsync(CallerExtensions.UnauthorizedProblem());
+            return;
+        }
+
+        var result = await service.ListAsync(me, ct);
+        await Send.ResultAsync(result.ToHttpResult(dto => TypedResults.Ok(dto)));
+    }
+}
