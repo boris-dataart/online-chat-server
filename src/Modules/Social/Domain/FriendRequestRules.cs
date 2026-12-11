@@ -1,4 +1,3 @@
-using System.Text;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
@@ -21,10 +20,10 @@ internal static class FriendRequestRules
             return Fail(new ValidationError("social.self_request", "You cannot send a friend request to yourself."));
         }
 
-        if (text is not null && Encoding.UTF8.GetByteCount(text) > Limits.MaxFriendRequestTextLength)
+        if (text is not null && text.Length > Limits.MaxFriendRequestTextLength)
         {
             return Fail(new ValidationError(
-                "social.text_too_long", $"Request text must be at most {Limits.MaxFriendRequestTextLength} bytes."));
+                "social.text_too_long", $"Request text must be at most {Limits.MaxFriendRequestTextLength} characters."));
         }
 
         // A ban in either direction blocks contact; the response does not say who banned whom.

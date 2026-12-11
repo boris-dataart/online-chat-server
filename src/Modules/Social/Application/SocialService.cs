@@ -162,7 +162,7 @@ internal sealed class SocialService(
             {
                 var other = new UserId(f.UserLowId == me.Value ? f.UserHighId : f.UserLowId);
                 var name = names.TryGetValue(other, out var u) ? u.Username : UserSummary.DeletedUserName;
-                return new FriendView(other.Value, name, presence.GetStatus(other).ToString(), f.CreatedAt);
+                return new FriendView(other.Value, name, presence.GetStatus(other).ToWireName(), f.CreatedAt);
             })
             .OrderBy(f => f.Username, StringComparer.OrdinalIgnoreCase)
             .ToList();

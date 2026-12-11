@@ -1,3 +1,4 @@
+using ChatServer.Shared.Primitives;
 using Microsoft.Extensions.Options;
 
 namespace ChatServer.Modules.Presence;
@@ -22,6 +23,10 @@ internal sealed class PresenceOptionsValidator : IValidateOptions<PresenceOption
         if (options.AfkThresholdSeconds <= 0)
         {
             failures.Add("Presence:AfkThresholdSeconds must be positive.");
+        }
+        else if (options.AfkThresholdSeconds > Limits.AfkThreshold.TotalSeconds)
+        {
+            failures.Add($"Presence:AfkThresholdSeconds must not exceed {Limits.AfkThreshold.TotalSeconds:0} (spec §2.2.2).");
         }
 
         if (options.SweepIntervalMs is <= 0 or >= 2000)
