@@ -11,6 +11,18 @@ describe('describeComposerError', () => {
     expect(result.followUp).toBe('none');
   });
 
+  it('INV102_a_spent_upload_budget_says_when_uploads_work_again_in_minutes', () => {
+    const at = (seconds: number | undefined) =>
+      describeComposerError(new ApiError(429, { code: 'upload_budget_exceeded', retryAfterSeconds: seconds })).message;
+
+    expect(at(3600)).toBe('You have uploaded a lot of files recently. You can upload again in 60 minutes.');
+    expect(at(61)).toBe('You have uploaded a lot of files recently. You can upload again in 2 minutes.');
+    expect(at(60)).toBe('You have uploaded a lot of files recently. You can upload again in 1 minute.');
+    expect(at(42)).toBe('You have uploaded a lot of files recently. You can upload again in 42 s.');
+    expect(at(undefined)).toBe('You have uploaded a lot of files recently. You can upload again later.');
+    expect(describeComposerError(new ApiError(429, { code: 'upload_budget_exceeded', retryAfterSeconds: 5 })).followUp).toBe('none');
+  });
+
   it('a_404_with_no_code_means_the_chat_is_no_longer_writable_and_access_is_rechecked', () => {
     const result = describeComposerError(new ApiError(404));
 

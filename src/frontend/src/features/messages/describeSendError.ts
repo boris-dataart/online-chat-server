@@ -45,6 +45,8 @@ export function describeComposerError(error: unknown): ComposerFailure {
       return { message: `A file is larger than the ${formatBytes(Limits.MaxFileBytes)} limit.`, followUp: 'none' };
     case AttachmentErrors.emptyFile:
       return { message: 'An attachment is empty.', followUp: 'none' };
+    case AttachmentErrors.uploadBudgetExceeded:
+      return { message: `You have uploaded a lot of files recently. You can upload again ${waitText(error.retryAfterSeconds)}.`, followUp: 'none' };
     case AttachmentErrors.commentTooLong:
       return { message: `An attachment comment is longer than ${Limits.MaxAttachmentCommentLength} characters.`, followUp: 'none' };
     default:
@@ -53,4 +55,12 @@ export function describeComposerError(error: unknown): ComposerFailure {
   if (error.status === 404) return { message: 'This chat is no longer available for writing.', followUp: 'checkAccess' };
   if (error.status === 413) return { message: 'The file is too large to upload.', followUp: 'none' };
   return { message: describeError(error), followUp: 'none' };
+}
+
+/** "in 5 minutes", rounded up, since the upload budget frees over up to an hour; seconds below a minute. */
+function waitText(seconds: number | undefined): string {
+  if (seconds === undefined) return 'later';
+  if (seconds < 60) return `in ${seconds} s`;
+  const minutes = Math.ceil(seconds / 60);
+  return minutes === 1 ? 'in 1 minute' : `in ${minutes} minutes`;
 }

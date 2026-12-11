@@ -7,6 +7,8 @@ export const AttachmentErrors = {
   fileTooLarge: 'file_too_large',
   emptyFile: 'empty_file',
   commentTooLong: 'comment_too_long',
+  /** 429: the user's upload budget for the rolling window is spent (INV-102); `retryAfterSeconds` says when it frees. */
+  uploadBudgetExceeded: 'upload_budget_exceeded',
   conversationNotFound: 'conversation_not_found',
 } as const;
 

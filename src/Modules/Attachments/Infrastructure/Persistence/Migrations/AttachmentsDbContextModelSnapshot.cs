@@ -16,7 +16,7 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211170959_AddRetentionIndexes";
+    public override string LastMigrationId => "20261211213943_AddUploaderCreatedAtIndex";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -106,6 +106,11 @@ partial class AttachmentsDbContextModelSnapshot : ModelSnapshot
                 b.HasIndex("StorageKey")
                     .IsUnique()
                     .HasDatabaseName("ix_attachments_storage_key");
+
+                var index = b.HasIndex("UploaderId", "CreatedAt")
+                    .HasDatabaseName("ix_attachments_uploader_id_created_at");
+
+                NpgsqlIndexBuilderExtensions.IncludeProperties(index, new[] { "SizeBytes" });
 
                 b.ToTable("attachments", "attachments", t =>
                     {

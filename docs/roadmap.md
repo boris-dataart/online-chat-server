@@ -29,6 +29,7 @@ Moved out of `CLAUDE.md` so the always-loaded instructions stay small. Update th
 - Done: per-account sign-in brake. Failed sign-ins against one account are slowed by an in-memory exponential back-off (capped, bounded table, 429 with `Retry-After`), not a hard lockout, though a guesser who hits every expiry keeps the owner out until a password reset; a correct password or a password reset clears it (ADR-0039, INV-102, #55).
 - Done: the stale-retry guards of `UserBannedHandler` and `RoomMemberRemovedHandler` are version fences inside the handler's own step, so a rejoin or an unban racing a late retry is no longer undone (ADR-0040, INV-41, INV-68, INV-97, #26).
 - Done: pre-submission hardening after an architecture review: ordered message id commits, unban under the room lock, a 64 KB default request body cap, session-keyed auth limits, configuration validated before migrations, a TCP Postgres healthcheck, batched outbox writes for deletions, upload fsync, orphan-conversation cleanup and closed-session retention (ADR-0041, INV-13, INV-28, INV-54, INV-66, INV-70, INV-80, INV-90, INV-98, INV-100).
+- Done: per-user upload budget. Each user may upload at most 500 MiB per rolling hour (configurable, each upload at least 4 KiB); past it, uploads answer 429 with `Retry-After`, and nothing is deleted (ADR-0038, INV-102).
 - Next: no open `gap` issues remain. Deliberate gaps are under "Accepted trade-offs" in `docs/invariants.md` (ADR-0020).
 
 **Process and repo (done):** dev-loop scripts and incremental Stop hook, main branch protection, README.

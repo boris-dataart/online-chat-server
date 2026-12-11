@@ -124,3 +124,27 @@ public sealed class AttachmentUploadTests
         Assert.Matches("^[0-9]{4}/[0-9]{2}/[0-9a-f]{32}$", key);
     }
 }
+
+public sealed class UploadBudgetRuleTests
+{
+    [Theory]
+    [InlineData(0, 4096)]
+    [InlineData(1, 4096)]
+    [InlineData(4096, 4096)]
+    [InlineData(4097, 4097)]
+    [InlineData(20 * 1024 * 1024, 20 * 1024 * 1024)]
+    public void INV102_an_upload_counts_as_at_least_one_4_KiB_block(long size, long charge)
+        => Assert.Equal(charge, UploadBudget.Charge(size));
+
+    [Theory]
+    [InlineData(3600_000, 3600)]
+    [InlineData(1, 1)] // a millisecond rounds up: never "retry in 0 s"
+    [InlineData(0, 1)]
+    [InlineData(-5_000, 1)]
+    [InlineData(59_001, 60)]
+    public void INV102_retry_after_is_whole_seconds_rounded_up_and_at_least_one(long milliseconds, int seconds)
+    {
+        var now = new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
+        Assert.Equal(seconds, UploadBudget.RetryAfterSeconds(now.AddMilliseconds(milliseconds), now));
+    }
+}

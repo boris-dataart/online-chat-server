@@ -39,6 +39,8 @@ services:
       Attachments__RootPath: /var/lib/chatserver/attachments
       Attachments__MaxFileBytes: ${ATTACHMENTS_MAX_FILE_BYTES:-20971520}
       Attachments__MaxImageBytes: ${ATTACHMENTS_MAX_IMAGE_BYTES:-3145728}
+      Attachments__UploadBudgetBytes: ${ATTACHMENTS_UPLOAD_BUDGET_BYTES:-524288000}
+      Attachments__UploadBudgetWindowMinutes: ${ATTACHMENTS_UPLOAD_BUDGET_WINDOW_MINUTES:-60}
       Presence__AfkThresholdSeconds: ${PRESENCE_AFK_THRESHOLD_SECONDS:-60}
       Presence__SweepIntervalMs: ${PRESENCE_SWEEP_INTERVAL_MS:-1000}
       Outbox__RetentionHours: ${OUTBOX_RETENTION_HOURS:-168}

@@ -42,6 +42,13 @@ internal sealed partial class UploadService(
                 "comment_too_long", $"Comment is limited to {Limits.MaxAttachmentCommentLength} characters."));
         }
 
+        // Refuse before reading the body when even the smallest upload would not fit (INV-102). The exact check, with the
+        // real size, runs under the user's lock just before the insert.
+        if (await CheckBudgetAsync(me, UploadBudget.MinChargeBytes, ct) is Fail early)
+        {
+            return Result.Fail<AttachmentDto>(early.Error);
+        }
+
         var header = await ReadHeaderAsync(body, ct);
         if (header.Length == 0)
         {
@@ -85,8 +92,23 @@ internal sealed partial class UploadService(
                 Comment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim(),
                 CreatedAt = clock.GetUtcNow(),
             };
-            db.Attachments.Add(attachment);
-            await db.SaveChangesAsync(ct);
+            // The budget check and the insert run under a per-user lock, so parallel uploads cannot all pass a check that
+            // counts none of the others (INV-102).
+            await using (var tx = await db.Database.BeginTransactionAsync(ct))
+            {
+                await db.Database.ExecuteSqlAsync(
+                    $"SELECT pg_advisory_xact_lock(hashtextextended({BudgetLockPrefix + me.Value.ToString()}, 0))", ct);
+                if (await CheckBudgetAsync(me, UploadBudget.Charge(capped.BytesRead), ct) is Fail overBudget)
+                {
+                    await tx.RollbackAsync(ct);
+                    DeleteQuietly(key);
+                    return Result.Fail<AttachmentDto>(overBudget.Error);
+                }
+
+                db.Attachments.Add(attachment);
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+            }
         }
         catch
         {
@@ -125,6 +147,50 @@ internal sealed partial class UploadService(
         return Result.Ok(new AttachmentDto(
             attachment.Id, attachment.OriginalFileName, attachment.ContentType, attachment.SizeBytes,
             attachment.Kind == AttachmentKind.Image, attachment.Comment));
+    }
+
+    private const string BudgetLockPrefix = "attachments.upload-budget:";
+
+    /// <summary>
+    /// Refuses an upload that would take the user's uploads in the rolling window past the budget (INV-102). Retry-After is
+    /// when enough of the oldest uploads have left the window for this one to fit.
+    /// </summary>
+    private async Task<Result<Unit>> CheckBudgetAsync(UserId me, long charge, CancellationToken ct)
+    {
+        var budget = options.Value.UploadBudgetBytes;
+        var window = TimeSpan.FromMinutes(options.Value.UploadBudgetWindowMinutes);
+        var now = clock.GetUtcNow();
+        var since = now - window;
+        const long min = UploadBudget.MinChargeBytes;
+
+        var used = await db.Attachments
+            .Where(a => a.UploaderId == me.Value && a.CreatedAt > since)
+            .SumAsync(a => a.SizeBytes < min ? min : a.SizeBytes, ct);
+        if (used + charge <= budget)
+        {
+            return Result.Ok();
+        }
+
+        // The upload fits once the oldest uploads whose running total reaches the excess have left the window.
+        var excess = used + charge - budget;
+        var freesAt = await db.Database.SqlQuery<DateTimeOffset>($"""
+            SELECT created_at AS "Value" FROM (
+                SELECT created_at, SUM(GREATEST(size_bytes, {min})) OVER (ORDER BY created_at, id) AS freed
+                FROM attachments.attachments
+                WHERE uploader_id = {me.Value} AND created_at > {since}
+            ) w
+            WHERE freed >= {excess}
+            ORDER BY created_at
+            LIMIT 1
+            """).ToListAsync(ct);
+        var seconds = freesAt.Count == 1
+            ? UploadBudget.RetryAfterSeconds(freesAt[0] + window, now)
+            : (int)window.TotalSeconds; // only if the rows changed between the two reads
+
+        return Result.Fail<Unit>(new RateLimitedError(
+            "upload_budget_exceeded",
+            $"Upload limit reached: at most {budget} bytes every {options.Value.UploadBudgetWindowMinutes} minutes. Try again in {seconds} s.",
+            seconds));
     }
 
     private static async Task<byte[]> ReadHeaderAsync(Stream body, CancellationToken ct)

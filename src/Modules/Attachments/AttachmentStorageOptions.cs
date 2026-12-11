@@ -17,6 +17,20 @@ public sealed class AttachmentStorageOptions
     public long MaxFileBytes { get; set; } = Limits.MaxFileBytes;
 
     public long MaxImageBytes { get; set; } = Limits.MaxImageBytes;
+
+    /// <summary>
+    /// The most one user may upload in any rolling <see cref="UploadBudgetWindowMinutes"/> (INV-102, ADR-0038). Not in the
+    /// spec: it keeps one account from filling the volume, since uploads are never deleted by age (INV-101).
+    /// </summary>
+    public long UploadBudgetBytes { get; set; } = DefaultUploadBudgetBytes;
+
+    public int UploadBudgetWindowMinutes { get; set; } = DefaultUploadBudgetWindowMinutes;
+
+    public const long DefaultUploadBudgetBytes = 500L * 1024 * 1024;
+
+    public const int DefaultUploadBudgetWindowMinutes = 60;
+
+    public const int MaxUploadBudgetWindowMinutes = 24 * 60;
 }
 
 internal sealed class AttachmentStorageOptionsValidator : IValidateOptions<AttachmentStorageOptions>
@@ -38,6 +52,18 @@ internal sealed class AttachmentStorageOptionsValidator : IValidateOptions<Attac
         if (options.MaxImageBytes is <= 0 or > Limits.MaxImageBytes)
         {
             failures.Add($"{AttachmentStorageOptions.SectionName}:MaxImageBytes must be in 1..{Limits.MaxImageBytes}.");
+        }
+
+        // A budget smaller than the largest file would refuse that file forever.
+        if (options.UploadBudgetBytes < Math.Max(options.MaxFileBytes, options.MaxImageBytes))
+        {
+            failures.Add($"{AttachmentStorageOptions.SectionName}:UploadBudgetBytes must be at least MaxFileBytes and MaxImageBytes.");
+        }
+
+        if (options.UploadBudgetWindowMinutes is < 1 or > AttachmentStorageOptions.MaxUploadBudgetWindowMinutes)
+        {
+            failures.Add(
+                $"{AttachmentStorageOptions.SectionName}:UploadBudgetWindowMinutes must be in 1..{AttachmentStorageOptions.MaxUploadBudgetWindowMinutes}.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);
