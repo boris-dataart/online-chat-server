@@ -41,7 +41,7 @@ public sealed class EmailDeliveryTests(ChatServerFixture fx)
     public async Task INV99_a_mail_server_outage_delays_the_mail_and_never_fails_the_request()
     {
         var clock = new ManualClock();
-        var relay = new FlakyRelay(failures: 2);
+        var relay = new FlakyRelay(failures: 2, fx.Factory.Services.GetRequiredService<DevEmailOutbox>());
         using var host = fx.Isolated(clock, inline: false, s =>
         {
             s.RemoveAll<IEmailSender>();
@@ -171,13 +171,13 @@ public sealed class EmailDeliveryTests(ChatServerFixture fx)
         return await client.PostAsJsonAsync(path, body, Ct);
     }
 
-    /// <summary>A relay that refuses the first <c>failures</c> messages, like a provider outage.</summary>
     /// <summary>
-    /// Fails the first <paramref name="failures"/> sends to <see cref="Target"/>. The drain delivers every due mail in the
-    /// shared database, including ones other tests left pending, so those are accepted and kept apart: they must neither
-    /// use up the failures nor show up in <see cref="Sent"/>.
+    /// A relay that refuses the first <paramref name="failures"/> sends to <see cref="Target"/>, like a provider outage.
+    /// The drain delivers every due mail in the shared database, including mail other tests are still waiting for, so that
+    /// mail neither uses up the failures nor shows up in <see cref="Sent"/>: it goes to the shared host's
+    /// <see cref="DevEmailOutbox"/>, where those tests read it, as if their own host had sent it.
     /// </summary>
-    private sealed class FlakyRelay(int failures) : IEmailSender
+    private sealed class FlakyRelay(int failures, DevEmailOutbox othersOutbox) : IEmailSender
     {
         private int _remaining = failures;
 
@@ -185,13 +185,11 @@ public sealed class EmailDeliveryTests(ChatServerFixture fx)
 
         public List<EmailMessage> Sent { get; } = [];
 
-        public List<EmailMessage> OtherTestsMail { get; } = [];
-
         public Task SendAsync(EmailMessage message, CancellationToken cancellationToken)
         {
             if (message.To != Target)
             {
-                OtherTestsMail.Add(message);
+                othersOutbox.Add(message);
                 return Task.CompletedTask;
             }
 

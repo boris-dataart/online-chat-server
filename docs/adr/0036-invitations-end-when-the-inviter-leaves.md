@@ -16,7 +16,7 @@ Deleting an account already withdraws every invitation that account sent (`UserD
 ## Decision
 - **An invitation stands only while its inviter is a member of the room.** When a member leaves, or is removed (removal is a ban, INV-65), their pending invitations to that room are deleted in the same transaction, under the room lock. `InviteAsync` takes the same lock, so no invitation from them can be added meanwhile.
 - **The invitees are told.** Each one, and the owner and admins, get `InvitationsChanged { roomId }`, as for any other invitation change (ADR-0022). Plain members are not told.
-- **Invitations from other members are untouched**, including those the removed member received: those already went with the ban, as before.
+- **Invitations sent by other members are untouched.** Any invitation the removed member had received is deleted with the ban, as before.
 - **Withdrawing by hand stays as ADR-0029 §3 says:** the inviter or the invitee. The owner and admins do not gain a withdraw right. With this rule the case that needed one, an inviter who is gone, no longer leaves anything behind.
 - **Existing data:** a one-off Rooms migration (`WithdrawInvitationsOfFormerMembers`) deletes invitations whose inviter is no longer a member or is banned from the room, so stored data obeys the rule from the start.
 

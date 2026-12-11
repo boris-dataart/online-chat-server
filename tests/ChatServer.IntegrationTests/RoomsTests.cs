@@ -257,6 +257,62 @@ public sealed class RoomsTests(ChatServerFixture fx)
         AssertStatus(HttpStatusCode.NotFound, await PostAsync(invitee.Client, $"/api/rooms/{roomId}/join"));
     }
 
+    [Fact]
+    public async Task INV69_the_migration_withdraws_only_invitations_whose_inviter_left_or_is_banned()
+    {
+        using var owner = await _host.NewUserAsync();
+        using var stays = await _host.NewUserAsync();
+        using var left = await _host.NewUserAsync();
+        using var banned = await _host.NewUserAsync();
+        var invitees = new List<SeededUser>();
+        var roomId = await CreateRoomAsync(owner, "private");
+        foreach (var inviter in new[] { owner, stays, left, banned })
+        {
+            if (inviter != owner)
+            {
+                await JoinInvitedAsync(owner, inviter, roomId);
+            }
+
+            var invitee = await _host.NewUserAsync();
+            invitees.Add(invitee);
+            AssertStatus(HttpStatusCode.NoContent, await PostAsync(inviter.Client, $"/api/rooms/{roomId}/invitations", new { username = invitee.Username }));
+        }
+
+        // Rows as the code before ADR-0036 could leave them, built in a transaction that is rolled back, so the delete,
+        // which spans the whole table, leaves the rest of the shared database as it was.
+        await using var connection = await fx.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync(TestContext.Current.CancellationToken);
+        await RunAsync("DELETE FROM rooms.room_members WHERE room_id = $1 AND user_id = $2", roomId, left.Id.Value);
+        await RunAsync("INSERT INTO rooms.room_bans (room_id, user_id, banned_by, banned_at) VALUES ($1, $2, $3, now())", roomId, banned.Id.Value, owner.Id.Value);
+
+        await RunAsync(ChatServer.Modules.Rooms.Infrastructure.Persistence.Migrations._20261211204228_WithdrawInvitationsOfFormerMembers.WithdrawSql);
+
+        var remaining = new List<Guid>();
+        await using (var query = new Npgsql.NpgsqlCommand("SELECT invitee_id FROM rooms.room_invitations WHERE room_id = $1", connection, tx))
+        {
+            query.Parameters.Add(new Npgsql.NpgsqlParameter { Value = roomId });
+            await using var reader = await query.ExecuteReaderAsync(TestContext.Current.CancellationToken);
+            while (await reader.ReadAsync(TestContext.Current.CancellationToken))
+            {
+                remaining.Add(reader.GetGuid(0));
+            }
+        }
+
+        Assert.Equal(new[] { invitees[0].Id.Value, invitees[1].Id.Value }.Order(), remaining.Order());
+        await tx.RollbackAsync(TestContext.Current.CancellationToken);
+
+        async Task RunAsync(string sql, params object[] args)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(sql, connection, tx);
+            foreach (var arg in args)
+            {
+                command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = arg });
+            }
+
+            await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+    }
+
     private static async Task JoinInvitedAsync(SeededUser owner, SeededUser user, Guid roomId)
     {
         AssertStatus(HttpStatusCode.NoContent, await PostAsync(owner.Client, $"/api/rooms/{roomId}/invitations", new { username = user.Username }));
