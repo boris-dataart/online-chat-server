@@ -1,3 +1,4 @@
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -9,6 +10,8 @@ using ChatServer.Shared.Outbox;
 using ChatServer.Shared.Primitives;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
@@ -86,6 +89,45 @@ public sealed class DraftUploadPersistenceTests(ChatServerFixture fx)
     [Fact]
     public async Task INV70_INV101_an_upload_that_races_its_room_deletion_leaves_no_row_and_no_file()
     {
+        var race = await RaceUploadAgainstRoomDeletionAsync();
+        using var host = race.Host;
+        using var response = race.Response;
+
+        Assert.Equal(HttpStatusCode.NotFound, race.Response.StatusCode);
+        Assert.Equal(3, race.Checks); // the endpoint's, the one before the insert, and the one after the commit
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM attachments.attachments WHERE conversation_id = $1", race.Conversation));
+        Assert.Empty(FilesOnDisk().Except(race.FilesBefore));
+    }
+
+    [Fact]
+    public async Task INV70_INV54_an_upload_whose_undo_fails_keeps_its_file_with_its_row_and_still_answers_404()
+    {
+        // The undo after the commit is best effort (ADR-0035): when its row delete fails, the file must stay with its row
+        // (INV-54) and the client still gets the same 404, not a 500.
+        var race = await RaceUploadAgainstRoomDeletionAsync(failAttachmentDeletes: true);
+        using var host = race.Host;
+        using var response = race.Response;
+
+        Assert.Equal(HttpStatusCode.NotFound, race.Response.StatusCode);
+        var key = await fx.ScalarAsync<string>("SELECT storage_key FROM attachments.attachments WHERE conversation_id = $1", race.Conversation);
+        Assert.NotNull(key);
+        Assert.True(File.Exists(Path.Combine(fx.AttachmentRoot, key)));
+
+        // Clean up what an operator would, so the orphan does not outlive this test.
+        await fx.ExecuteAsync("DELETE FROM attachments.attachments WHERE conversation_id = $1", race.Conversation);
+        File.Delete(Path.Combine(fx.AttachmentRoot, key));
+    }
+
+    private sealed record UploadRace(WebApplicationFactory<Program> Host, HttpResponseMessage Response, Guid Conversation, string[] FilesBefore, int Checks);
+
+    /// <summary>
+    /// Uploads to a room and deletes the room inside the upload. The endpoint checks access before streaming (1st check),
+    /// StoreAsync again just before the insert (2nd). Right after the 2nd says yes, the room is deleted and its whole cascade
+    /// runs to the end, so the attachments cleanup finds no row yet. Only then does the insert go ahead: the worst
+    /// interleaving. The caller disposes the host and the response.
+    /// </summary>
+    private async Task<UploadRace> RaceUploadAgainstRoomDeletionAsync(bool failAttachmentDeletes = false)
+    {
         var owner = await _w.UserAsync();
         var roomId = await _w.CreateRoomAsync(owner);
         var conversation = (await _w.RoomConversationAsync(owner, roomId)).Id;
@@ -93,12 +135,10 @@ public sealed class DraftUploadPersistenceTests(ChatServerFixture fx)
         var cleanupsBefore = await fx.ScalarAsync<long>("SELECT count(*) FROM attachments.inbox_messages WHERE handler = $1", cleanup);
         var filesBefore = FilesOnDisk();
 
-        // The endpoint checks access before streaming (1st check), StoreAsync again just before the insert (2nd). Right after
-        // the 2nd says yes, the room is deleted and its whole cascade runs to the end, so the attachments cleanup finds no row
-        // yet. Only then does the insert go ahead: the worst interleaving, which must still leave nothing behind.
         var checks = 0;
         var cascadeFinished = false;
-        using var racing = fx.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+        var racing = fx.Factory.WithWebHostBuilder(b => b.ConfigureTestServices(s =>
+        {
             s.Replace(ServiceDescriptor.Scoped<IConversationAccessQuery>(sp => new HookedAccessQuery(
                 ActivatorUtilities.CreateInstance<ConversationAccessQuery>(sp),
                 afterCheck: async () =>
@@ -108,6 +148,7 @@ public sealed class DraftUploadPersistenceTests(ChatServerFixture fx)
                         return;
                     }
 
+                    // The room is deleted through the shared host, so its cascade never meets the failing interceptor below.
                     using (var delete = await owner.Http.DeleteAsync(new Uri($"/api/rooms/{roomId}", UriKind.Relative), Ct))
                     {
                         Assert.Equal(HttpStatusCode.NoContent, delete.StatusCode);
@@ -116,19 +157,32 @@ public sealed class DraftUploadPersistenceTests(ChatServerFixture fx)
                     await Eventually(async () =>
                         await fx.ScalarAsync<long>("SELECT count(*) FROM attachments.inbox_messages WHERE handler = $1", cleanup) > cleanupsBefore);
                     cascadeFinished = true;
-                })))));
+                })));
+            if (failAttachmentDeletes)
+            {
+                s.ConfigureDbContext<AttachmentsDbContext>(o => o.AddInterceptors(new FailAttachmentDeletes()));
+            }
+        }));
         var uploader = ReuseSession(racing, owner);
 
         using var form = new MultipartFormDataContent();
         var file = new ByteArrayContent([1, 2, 3, 4]);
         file.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         form.Add(file, "file", "late.bin");
-        using var response = await uploader.PostAsync(new Uri($"/api/attachments/conversations/{conversation}", UriKind.Relative), form, Ct);
+        var response = await uploader.PostAsync(new Uri($"/api/attachments/conversations/{conversation}", UriKind.Relative), form, Ct);
 
         Assert.True(cascadeFinished, "The room deletion did not run inside the upload.");
-        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
-        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM attachments.attachments WHERE conversation_id = $1", conversation));
-        Assert.Equal(filesBefore, FilesOnDisk());
+        return new UploadRace(racing, response, conversation, filesBefore, checks);
+    }
+
+    /// <summary>Fails every DELETE on attachment rows, as a dropped connection would.</summary>
+    private sealed class FailAttachmentDeletes : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+            => command.CommandText.Contains("DELETE FROM attachments.attachments", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("Simulated database fault.")
+                : base.NonQueryExecutingAsync(command, eventData, result, cancellationToken);
     }
 
     // --- helpers --------------------------------------------------------------------------------
