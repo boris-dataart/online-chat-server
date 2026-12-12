@@ -48,6 +48,60 @@ public sealed class RoomDeletionRaceTests(ChatServerFixture fx)
         Assert.IsType<ChatServer.Shared.Errors.NotFoundError>(fail.Error.Value);
     }
 
+    [Fact]
+    public async Task INV52_a_read_marker_racing_the_deletion_of_its_conversation_is_404()
+    {
+        // A message the marker points at, in a conversation that is then deleted with its room; access was granted just before.
+        var (alice, bob, dm) = await FriendsWithDmAsync();
+        var sent = await new World(fx).SendAsync(alice, dm.Id, "about to go");
+        using var host = fx.Isolated(new ManualClock(), inline: true, s =>
+            Decorate<IConversationAccessQuery>(s, (_, _) => new StaleReadWriteAccessQuery()));
+        await using var scope = host.Services.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<MessageService>();
+
+        // The existence check of the message passes; the conversation goes before the marker is written.
+        await using var connection = await fx.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync(Ct);
+        await using (var hold = new Npgsql.NpgsqlCommand("SELECT 1 FROM messaging.conversations WHERE id = $1 FOR UPDATE", connection, tx))
+        {
+            hold.Parameters.Add(new Npgsql.NpgsqlParameter { Value = dm.Id });
+            await hold.ExecuteNonQueryAsync(Ct);
+        }
+
+        var marking = service.MarkReadAsync(new UserId(bob.Id), new ConversationId(dm.Id), sent.Id, Ct);
+
+        // Wait until the marker's INSERT is blocked on the conversation row (its foreign-key check), so the message check is behind it.
+        for (var i = 0; i < 100 && await fx.ScalarAsync<long>(
+                 "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%INSERT INTO messaging.read_markers%'") == 0; i++)
+        {
+            Assert.False(marking.IsCompleted, "the marker finished before the conversation was deleted");
+            await Task.Delay(TimeSpan.FromMilliseconds(50), Ct);
+        }
+
+        Assert.Equal(1L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND query LIKE '%INSERT INTO messaging.read_markers%'"));
+        await using (var delete = new Npgsql.NpgsqlCommand("DELETE FROM messaging.conversations WHERE id = $1", connection, tx))
+        {
+            delete.Parameters.Add(new Npgsql.NpgsqlParameter { Value = dm.Id });
+            await delete.ExecuteNonQueryAsync(Ct);
+        }
+
+        await tx.CommitAsync(Ct);
+        var result = await marking.WaitAsync(TimeSpan.FromSeconds(10), Ct);
+
+        var fail = Assert.IsType<Fail>(result.Value);
+        Assert.Equal("conversation_not_found", fail.Error.Code);
+    }
+
+    private async Task<(TestUser Alice, TestUser Bob, ConversationView Dm)> FriendsWithDmAsync()
+    {
+        var world = new World(fx);
+        var alice = await world.UserAsync();
+        var bob = await world.UserAsync();
+        await world.BefriendAsync(alice, bob);
+        return (alice, bob, await world.DirectAsync(alice, bob));
+    }
+
     private static void Decorate<T>(IServiceCollection services, Func<T, IServiceProvider, T> wrap)
         where T : class
     {

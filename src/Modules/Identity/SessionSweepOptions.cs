@@ -20,7 +20,7 @@ public sealed class SessionSweepOptions
     public bool UnusedSweepEnabled { get; set; } = true;
 
     /// <summary>
-    /// A session revoked or expired, and a reset token expired, this long ago is deleted by the same sweep, so neither table
+    /// A session revoked or expired, and a reset token used or expired, this long ago is deleted by the same sweep, so neither table
     /// grows with every sign-in forever. Nothing reads such rows: a missing session is a closed one (INV-24, INV-28).
     /// </summary>
     public int ClosedRetentionHours { get; set; } = 24;

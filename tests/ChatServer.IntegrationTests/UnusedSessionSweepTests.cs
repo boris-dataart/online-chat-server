@@ -151,6 +151,7 @@ public sealed class UnusedSessionSweepTests(ChatServerFixture fx)
         var revokedRecently = await SeedSessionAsync(user, "now() - interval '2 days'", "now() + interval '1 day'", "now() - interval '1 hour'");
         var expiredRecently = await SeedSessionAsync(user, "now() - interval '2 days'", "now() - interval '1 hour'", null);
         var oldToken = await SeedResetTokenAsync(user, "now() - interval '25 hours'");
+        var usedLongAgo = await SeedResetTokenAsync(user, "now() + interval '1 hour'", usedAt: "now() - interval '25 hours'");
         var liveToken = await SeedResetTokenAsync(user, "now() + interval '1 hour'");
 
         await fx.Factory.Services.GetServices<IHostedService>().OfType<UnusedSessionSweeper>().Single().PurgeClosedAsync(Ct);
@@ -158,7 +159,7 @@ public sealed class UnusedSessionSweepTests(ChatServerFixture fx)
         Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.sessions WHERE id = ANY($1)", new[] { revokedLongAgo, expiredLongAgo }));
         Assert.Equal(3L, await fx.ScalarAsync<long>(
             "SELECT count(*) FROM identity.sessions WHERE id = ANY($1)", new[] { live, revokedRecently, expiredRecently }));
-        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.password_reset_tokens WHERE id = $1", oldToken));
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.password_reset_tokens WHERE id = ANY($1)", new[] { oldToken, usedLongAgo }));
         Assert.Equal(1L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.password_reset_tokens WHERE id = $1", liveToken));
 
         using var me = await GetAsync("/api/identity/me", token); // the live session still signs in
@@ -175,11 +176,12 @@ public sealed class UnusedSessionSweepTests(ChatServerFixture fx)
         return id;
     }
 
-    private async Task<Guid> SeedResetTokenAsync(Guid user, string expiresAt)
+    private async Task<Guid> SeedResetTokenAsync(Guid user, string expiresAt, string? usedAt = null)
     {
         var id = Guid.CreateVersion7();
         await fx.ExecuteAsync(
-            $"INSERT INTO identity.password_reset_tokens (id, user_id, token_hash, created_at, expires_at) VALUES ($1, $2, $3, now() - interval '2 days', {expiresAt})",
+            "INSERT INTO identity.password_reset_tokens (id, user_id, token_hash, created_at, expires_at, used_at) " +
+            $"VALUES ($1, $2, $3, now() - interval '2 days', {expiresAt}, {usedAt ?? "NULL"})",
             id, user, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
         return id;
     }

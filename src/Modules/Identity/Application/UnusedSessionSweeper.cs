@@ -13,7 +13,7 @@ namespace ChatServer.Modules.Identity.Application;
 /// row is left behind and would show on the Sessions screen as a browser the user never used.
 /// "Used" is <c>last_seen_at &gt; created_at</c>: sign-in does not move it, the authentication handler's first request does.
 /// Such a session has never carried a request or a hub connection, so there is nothing to announce or close (INV-24).
-/// The same tick deletes sessions revoked or expired, and reset tokens expired, more than
+/// The same tick deletes sessions revoked or expired, and reset tokens used or expired, more than
 /// <see cref="SessionSweepOptions.ClosedRetentionHours"/> ago (<see cref="PurgeClosedAsync"/>): nothing reads them, and the
 /// expiry watcher already treats a missing session as closed.
 /// </summary>
@@ -98,7 +98,7 @@ internal sealed partial class UnusedSessionSweeper(
     }
 
     /// <summary>
-    /// Deletes, in batches, sessions revoked or expired and reset tokens expired more than
+    /// Deletes, in batches, sessions revoked or expired and reset tokens used or expired more than
     /// <see cref="SessionSweepOptions.ClosedRetentionHours"/> ago. Returns how many rows went.
     /// </summary>
     internal async Task<int> PurgeClosedAsync(CancellationToken ct, int batchSize = DefaultBatchSize)
@@ -116,7 +116,7 @@ internal sealed partial class UnusedSessionSweeper(
                 .Take(batchSize)
                 .ToListAsync(ct);
             var tokens = await db.PasswordResetTokens.AsNoTracking()
-                .Where(t => t.ExpiresAt <= closedBefore)
+                .Where(t => t.ExpiresAt <= closedBefore || t.UsedAt <= closedBefore)
                 .Select(t => t.Id)
                 .Take(batchSize)
                 .ToListAsync(ct);

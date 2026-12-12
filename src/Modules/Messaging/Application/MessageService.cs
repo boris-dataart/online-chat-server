@@ -645,10 +645,6 @@ internal sealed partial class MessageService(
     }
 
     /// <summary>
-    /// A token for the steps that follow a commit. It deliberately ignores the request token, which a client
-    /// disconnect cancels, and is bounded so a hung push cannot hold the request forever.
-    /// </summary>
-    /// <summary>
     /// Transaction-scoped advisory lock held by every send to one conversation from before its INSERT until its commit (INV-80).
     /// Needs an open transaction.
     /// </summary>
@@ -661,6 +657,10 @@ internal sealed partial class MessageService(
     /// <summary>The foreign key from a message to its conversation, as named by the migrations.</summary>
     private const string ConversationForeignKey = "fk_messages_conversations_conversation_id";
 
+    /// <summary>
+    /// A token for the steps that follow a commit. It deliberately ignores the request token, which a client
+    /// disconnect cancels, and is bounded so a hung push cannot hold the request forever.
+    /// </summary>
     private static CancellationTokenSource PostCommitScope() => new(PostCommitBudget);
 
     private static readonly TimeSpan PostCommitBudget = TimeSpan.FromSeconds(30);
