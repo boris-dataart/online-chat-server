@@ -35,14 +35,12 @@ internal sealed class UserDeletedHandler(SocialDbContext db, ModuleOutbox<Social
             await db.FriendRequests.Where(r => r.FromUserId == user || r.ToUserId == user).ExecuteDeleteAsync(cancellationToken);
             await db.UserBans.Where(b => b.BannerId == user || b.BannedId == user).ExecuteDeleteAsync(cancellationToken);
 
-            foreach (var friend in formerFriends)
-            {
-                await outbox.EnqueueAsync(new FriendshipEnded(integrationEvent.UserId, new UserId(friend)), cancellationToken);
-            }
+            await outbox.EnqueueManyAsync(
+                formerFriends.ConvertAll(friend => new FriendshipEnded(integrationEvent.UserId, new UserId(friend))), cancellationToken);
 
             await tx.CommitAsync(cancellationToken);
         }
 
-        await outbox.DispatchAsync();
+        await outbox.DispatchWithinAsync(cancellationToken); // within the outer dispatch's budget (ADR-0041)
     }
 }

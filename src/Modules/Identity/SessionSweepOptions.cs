@@ -18,6 +18,12 @@ public sealed class SessionSweepOptions
 
     /// <summary>Run the polling loop. Tests that drive the sweep by hand switch it off.</summary>
     public bool UnusedSweepEnabled { get; set; } = true;
+
+    /// <summary>
+    /// A session revoked or expired, and a reset token used or expired, this long ago is deleted by the same sweep, so neither table
+    /// grows with every sign-in forever. Nothing reads such rows: a missing session is a closed one (INV-24, INV-28).
+    /// </summary>
+    public int ClosedRetentionHours { get; set; } = 24;
 }
 
 internal sealed class SessionSweepOptionsValidator : IValidateOptions<SessionSweepOptions>
@@ -26,6 +32,8 @@ internal sealed class SessionSweepOptionsValidator : IValidateOptions<SessionSwe
     internal const int MaxTtlMinutes = 1440;
 
     internal const int MaxIntervalSeconds = 3600;
+
+    internal const int MaxClosedRetentionHours = 24 * 30;
 
     public ValidateOptionsResult Validate(string? name, SessionSweepOptions options)
     {
@@ -38,6 +46,11 @@ internal sealed class SessionSweepOptionsValidator : IValidateOptions<SessionSwe
         if (options.UnusedSweepIntervalSeconds is < 1 or > MaxIntervalSeconds)
         {
             failures.Add($"Sessions:UnusedSweepIntervalSeconds must be in 1..{MaxIntervalSeconds}.");
+        }
+
+        if (options.ClosedRetentionHours is < 1 or > MaxClosedRetentionHours)
+        {
+            failures.Add($"Sessions:ClosedRetentionHours must be in 1..{MaxClosedRetentionHours}.");
         }
 
         return failures.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(failures);

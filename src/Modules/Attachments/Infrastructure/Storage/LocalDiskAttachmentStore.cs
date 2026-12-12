@@ -31,6 +31,11 @@ internal sealed partial class LocalDiskAttachmentStore(IOptions<AttachmentStorag
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 81920, useAsync: true);
         await content.CopyToAsync(file, cancellationToken);
+
+        // On disk before the caller commits the row (INV-54): the database forces its commit to disk, so without this a crash
+        // could keep the row and lose the bytes the OS had not written yet.
+        await file.FlushAsync(cancellationToken);
+        file.Flush(flushToDisk: true);
     }
 
     public Stream? OpenRead(string key)

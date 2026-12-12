@@ -42,6 +42,63 @@ public sealed class OutboxTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV95_a_batch_commits_or_rolls_back_with_the_change_as_one()
+    {
+        var rolledBack = Enumerable.Range(0, 3).Select(_ => new RoomDeleted(new RoomId(Guid.CreateVersion7()))).ToList();
+        var committed = Enumerable.Range(0, 3).Select(_ => new RoomDeleted(new RoomId(Guid.CreateVersion7()))).ToList();
+        using var held = fx.Isolated(new ManualClock(), inline: false);
+        await using (var scope = held.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RoomsDbContext>();
+            var outbox = scope.ServiceProvider.GetRequiredService<ModuleOutbox<RoomsDbContext>>();
+            await using (var tx = await db.Database.BeginTransactionAsync(Ct))
+            {
+                await outbox.EnqueueManyAsync(rolledBack, Ct);
+                await tx.RollbackAsync(Ct);
+            }
+
+            await using (var tx = await db.Database.BeginTransactionAsync(Ct))
+            {
+                await outbox.EnqueueManyAsync(committed, Ct);
+                await tx.CommitAsync(Ct);
+            }
+        }
+
+        Assert.Equal(0L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM rooms.outbox_messages WHERE id = ANY($1)", rolledBack.Select(e => e.EventId).ToArray()));
+        Assert.Equal(3L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM rooms.outbox_messages WHERE id = ANY($1) AND processed_at IS NULL", committed.Select(e => e.EventId).ToArray()));
+        await held.Services.DrainAsync();
+    }
+
+    [Fact]
+    public async Task INV96_a_nested_dispatch_ends_with_its_outer_budget_and_leaves_the_rows_for_later()
+    {
+        var e = new RoomDeleted(new RoomId(Guid.CreateVersion7()));
+        await using (var scope = fx.Factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<RoomsDbContext>();
+            var outbox = scope.ServiceProvider.GetRequiredService<ModuleOutbox<RoomsDbContext>>();
+            await using (var tx = await db.Database.BeginTransactionAsync(Ct))
+            {
+                await outbox.EnqueueAsync(e, Ct);
+                await tx.CommitAsync(Ct);
+            }
+
+            // The outer dispatch's budget is spent: the handler's token is cancelled, so the nested dispatch starts nothing.
+            using var spent = new CancellationTokenSource();
+            await spent.CancelAsync();
+            await outbox.DispatchWithinAsync(spent.Token);
+        }
+
+        Assert.Equal(1L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM rooms.outbox_messages WHERE id = $1 AND processed_at IS NULL AND attempts = 0", e.EventId));
+        await fx.Factory.Services.DrainAsync();
+        Assert.Equal(0L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM rooms.outbox_messages WHERE id = $1 AND processed_at IS NULL", e.EventId));
+    }
+
+    [Fact]
     public async Task INV95_enqueue_outside_a_transaction_is_rejected()
     {
         await using var scope = fx.Factory.Services.CreateAsyncScope();

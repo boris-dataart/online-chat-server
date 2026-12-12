@@ -20,6 +20,7 @@ var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
 
 // --- Infrastructure ------------------------------------------------------------------------
+// The hard ceiling, for the upload endpoint; every other request is lowered to Limits.MaxJsonRequestBytes (INV-13, RequestBodyLimit).
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = Limits.MaxUploadRequestBytes);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(_ =>
@@ -61,15 +62,15 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
-if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
-{
-    await app.Services.MigrateModulesAsync(app.Lifetime.ApplicationStopping);
-}
+// Every ValidateOnStart option (Email/INV-100, Outbox, RateLimiting, Attachments, ...) is checked before the database is
+// touched: a release with a bad configuration must refuse to start without first migrating the live schema.
+await app.Services.GetRequiredService<Microsoft.Extensions.Options.IAsyncStartupValidator>().ValidateAsync(app.Lifetime.ApplicationStopping);
 
+app.UseRequestBodyLimit();
 app.UseTrustedProxyHeaders();
 app.UseHubOriginGuard();
-app.UseAuthRateLimiting();
 app.UseAuthentication();
+app.UseAuthRateLimiting(); // after authentication: session-bound budgets key on the authenticated session (INV-98)
 app.UseAuthorization();
 app.UseCustomHeaderGuard();
 
@@ -82,6 +83,13 @@ app.MapHub<ChatHub>(ChatHub.Path);
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
+
+// Last before serving: the pipeline above has resolved its own settings (the hub origin allow-list among them), so a bad
+// configuration has already stopped the Host before any migration runs.
+if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
+{
+    await app.Services.MigrateModulesAsync(app.Lifetime.ApplicationStopping);
+}
 
 await app.RunAsync();
 

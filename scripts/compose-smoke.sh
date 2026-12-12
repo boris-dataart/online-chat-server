@@ -4,7 +4,7 @@
 # module schema changed. A local .env is moved aside for the run and restored afterwards.
 # Probes: reset email via Mailpit, Host on :8080, web client on :8081 (SPA, API proxy, hub negotiate 401, WebSocket upgrade 101
 # from the web client's Origin and 403 from another,
-# custom header on non-JSON POSTs), six schemas.
+# custom header on non-JSON POSTs, upload and JSON body limits), six schemas.
 # The run uses its own compose project (`chat-smoke`), so its teardown (`down --volumes`) can never delete the volumes of the
 # developer's `online-chat` stack (database, uploads). The host ports are shared, so the dev stack must be stopped first.
 set -uo pipefail
@@ -134,8 +134,31 @@ out=$(status_of -b "$guestjar" -X POST --data '' http://localhost:8081/api/ident
 test "$out" = "400" || fail "a sign-out form post without the header answered $out, expected 400"
 out=$(status_of -b "$guestjar" -c "$guestjar" -X POST -H 'X-Requested-With: chat-web' http://localhost:8081/api/identity/sign-out)
 test "$out" = "204" || fail "sign-out with the header answered $out, expected 204"
-rm -f "$ownerjar" "$guestjar"
 ok "custom header: form posts refused, join, accept and sign-out work with it through the proxy"
+
+# INV-12, INV-13: the body limits hold end to end through nginx (client_max_body_size, unbuffered upload) and real Kestrel.
+conversation=$(curl --fail --silent --show-error -b "$ownerjar" -X PUT "http://localhost:8081/api/messaging/rooms/$room_id/conversation") \
+  || fail "open the room conversation"
+conversation_id=$(sed -n 's/.*"id":"\([^"]*\)".*/\1/p' <<<"$conversation" | head -1)
+test -n "$conversation_id" || fail "the room conversation has no id"
+files=$(mktemp -d)
+head -c 20971520 /dev/zero >"$files/exact.bin"   # Limits.MaxFileBytes
+head -c 20971521 /dev/zero >"$files/over.bin"    # one byte more: refused by the Host while streaming
+head -c 23068672 /dev/zero >"$files/huge.bin"    # 22 MiB: past nginx's 21m, refused before it reaches the Host
+upload() { status_of -b "$ownerjar" -H 'X-Requested-With: chat-web' -F "file=@$1;type=application/octet-stream" \
+  "http://localhost:8081/api/attachments/conversations/$conversation_id"; }
+sent=$(upload "$files/exact.bin")
+test "$sent" = "201" || fail "a 20 MB upload through the proxy answered $sent, expected 201"
+sent=$(upload "$files/over.bin")
+test "$sent" = "413" || fail "a 20 MB + 1 byte upload through the proxy answered $sent, expected 413"
+sent=$(upload "$files/huge.bin")
+test "$sent" = "413" || fail "a 22 MiB upload through the proxy answered $sent, expected 413"
+rm -rf "$files"
+big=$(head -c 70000 /dev/zero | tr '\0' 'a')
+signin=$(status_of -H 'Content-Type: application/json' -d "{\"email\":\"x@example.com\",\"password\":\"$big\"}" http://localhost:8081/api/identity/sign-in)
+test "$signin" = "413" || fail "a 70 KB anonymous sign-in body answered $signin, expected 413"
+rm -f "$ownerjar" "$guestjar"
+ok "body limits through the proxy: 20 MB upload 201, larger 413, 70 KB JSON 413"
 
 # ADR-0028, INV-99: a reset request is queued in the database and sent over SMTP to the bundled Mailpit, with an absolute link.
 mail="reset$RANDOM@example.com"

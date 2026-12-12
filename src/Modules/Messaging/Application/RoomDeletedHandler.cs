@@ -34,15 +34,12 @@ internal sealed class RoomDeletedHandler(MessagingDbContext db, ModuleOutbox<Mes
             if (conversationIds.Count > 0)
             {
                 await db.Conversations.Where(c => conversationIds.Contains(c.Id)).ExecuteDeleteAsync(cancellationToken);
-                foreach (var id in conversationIds)
-                {
-                    await outbox.EnqueueAsync(new ConversationDeleted(new ConversationId(id)), cancellationToken);
-                }
+                await outbox.EnqueueManyAsync(conversationIds.ConvertAll(id => new ConversationDeleted(new ConversationId(id))), cancellationToken);
             }
 
             await tx.CommitAsync(cancellationToken);
         }
 
-        await outbox.DispatchAsync();
+        await outbox.DispatchWithinAsync(cancellationToken); // within the outer dispatch's budget (ADR-0041)
     }
 }

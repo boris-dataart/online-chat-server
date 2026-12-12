@@ -78,6 +78,20 @@ public sealed class AttachmentsApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV52_INV54_a_file_shorter_on_disk_than_its_row_is_404_not_a_broken_download()
+    {
+        // What a crash between the row's commit and the OS writing the bytes would leave: the row, and an empty file.
+        var (alice, _, dm) = await FriendsWithDmAsync();
+        var uploaded = await UploadAsync(alice, dm.Id, "a.bin", [1, 2, 3]);
+        var key = await fx.ScalarAsync<string>("SELECT storage_key FROM attachments.attachments WHERE id = $1", uploaded.Id);
+        await File.WriteAllBytesAsync(Path.Combine(fx.AttachmentRoot, key!), [], TestContext.Current.CancellationToken);
+
+        using var response = await alice.Http.GetAsync(new Uri($"/api/attachments/{uploaded.Id}", UriKind.Relative), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
+    }
+
+    [Fact]
     public async Task INV52_an_exception_in_the_access_check_yields_404_not_500_and_not_the_file()
     {
         var (alice, _, dm) = await FriendsWithDmAsync();

@@ -161,6 +161,35 @@ public sealed class MessagingApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV80_a_lower_id_never_commits_after_a_higher_one_in_the_same_conversation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var (_, bob, dm) = await FriendsWithDmAsync();
+        var text = $"held-{Guid.NewGuid():N}";
+
+        // Another transaction holds the conversation's send lock, standing in for a send that has its id but has not committed.
+        await using var connection = await fx.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await using (var hold = new Npgsql.NpgsqlCommand("SELECT pg_advisory_xact_lock(hashtextextended($1, 0))", connection, tx))
+        {
+            hold.Parameters.Add(new Npgsql.NpgsqlParameter { Value = $"messaging.send:{dm.Id:N}" });
+            await hold.ExecuteNonQueryAsync(ct);
+        }
+
+        var pending = _w.SendRawAsync(bob, dm.Id, text);
+        await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+
+        // The waiting send has not taken an id yet, so nothing can commit with a lower id behind it.
+        Assert.False(pending.IsCompleted);
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM messaging.messages WHERE text = $1", text));
+
+        await tx.CommitAsync(ct);
+        using var sent = await pending.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.Equal(HttpStatusCode.Created, sent.StatusCode);
+        Assert.Equal(1L, await fx.ScalarAsync<long>("SELECT count(*) FROM messaging.messages WHERE text = $1", text));
+    }
+
+    [Fact]
     public async Task INV10_text_with_a_NUL_character_is_400_not_500()
     {
         var (alice, _, dm) = await FriendsWithDmAsync();

@@ -45,26 +45,18 @@ internal sealed class UserDeletedHandler(RoomsDbContext db, ModuleOutbox<RoomsDb
             await db.Invitations.Where(i => i.InviteeId == user.Value || i.InviterId == user.Value).ExecuteDeleteAsync(cancellationToken);
             await db.Bans.Where(b => b.UserId == user.Value).ExecuteDeleteAsync(cancellationToken);
 
-            foreach (var roomId in ownedRoomIds)
-            {
-                await outbox.EnqueueAsync(new RoomDeleted(new RoomId(roomId)), cancellationToken);
-            }
-
-            foreach (var member in ownedRoomMembers.Where(m => m.UserId != user.Value))
-            {
-                await outbox.EnqueueAsync(
-                    new RoomMemberRemoved(new RoomId(member.RoomId), new UserId(member.UserId), RemovedBy: null, Banned: false, member.JoinedAt), cancellationToken);
-            }
-
-            foreach (var membership in otherMemberships)
-            {
-                await outbox.EnqueueAsync(
-                    new RoomMemberRemoved(new RoomId(membership.RoomId), user, RemovedBy: null, Banned: false, membership.JoinedAt), cancellationToken);
-            }
+            // One round trip per batch, not per row (ADR-0041): an owner of a few full rooms has thousands of members.
+            await outbox.EnqueueManyAsync(ownedRoomIds.ConvertAll(roomId => new RoomDeleted(new RoomId(roomId))), cancellationToken);
+            await outbox.EnqueueManyAsync(
+                ownedRoomMembers.Where(m => m.UserId != user.Value)
+                    .Select(m => new RoomMemberRemoved(new RoomId(m.RoomId), new UserId(m.UserId), RemovedBy: null, Banned: false, m.JoinedAt))
+                    .Concat(otherMemberships.Select(m => new RoomMemberRemoved(new RoomId(m.RoomId), user, RemovedBy: null, Banned: false, m.JoinedAt)))
+                    .ToList(),
+                cancellationToken);
 
             await tx.CommitAsync(cancellationToken);
         }
 
-        await outbox.DispatchAsync();
+        await outbox.DispatchWithinAsync(cancellationToken); // within the outer dispatch's budget (ADR-0041)
     }
 }

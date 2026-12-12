@@ -452,6 +452,48 @@ public sealed class RoomsTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV66_an_unban_racing_the_actors_own_removal_cannot_lift_that_ban()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var owner = await _host.NewUserAsync();
+        using var admin = await _host.NewUserAsync();
+        var roomId = await CreateRoomAsync(owner);
+        await JoinAsync(admin, roomId);
+        AssertStatus(HttpStatusCode.NoContent, await PutAsync(owner.Client, $"/api/rooms/{roomId}/admins/{admin.Id.Value}"));
+
+        // The owner's remove-and-ban of the admin, holding the room lock and not yet committed.
+        await using var connection = await fx.OpenAsync();
+        await using var tx = await connection.BeginTransactionAsync(ct);
+        await RunAsync("SELECT 1 FROM rooms.rooms WHERE id = $1 FOR UPDATE", roomId);
+        await RunAsync("DELETE FROM rooms.room_members WHERE room_id = $1 AND user_id = $2", roomId, admin.Id.Value);
+        await RunAsync(
+            "INSERT INTO rooms.room_bans (room_id, user_id, banned_by, banned_at) VALUES ($1, $2, $3, now())",
+            roomId, admin.Id.Value, owner.Id.Value);
+
+        // The admin lifts their own ban at the same moment: the unban must wait for the room lock, not act on the old role.
+        var unban = DeleteAsync(admin.Client, $"/api/rooms/{roomId}/bans/{admin.Id.Value}");
+        await Task.Delay(TimeSpan.FromMilliseconds(500), ct);
+        Assert.False(unban.IsCompleted);
+
+        await tx.CommitAsync(ct);
+        AssertStatus(HttpStatusCode.NotFound, await unban.WaitAsync(TimeSpan.FromSeconds(10), ct)); // no longer a member
+        Assert.Equal(1L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM rooms.room_bans WHERE room_id = $1 AND user_id = $2", roomId, admin.Id.Value));
+        AssertStatus(HttpStatusCode.Forbidden, await PostAsync(admin.Client, $"/api/rooms/{roomId}/join"));
+
+        async Task RunAsync(string sql, params object[] args)
+        {
+            await using var command = new Npgsql.NpgsqlCommand(sql, connection, tx);
+            foreach (var arg in args)
+            {
+                command.Parameters.Add(new Npgsql.NpgsqlParameter { Value = arg });
+            }
+
+            await command.ExecuteNonQueryAsync(ct);
+        }
+    }
+
+    [Fact]
     public async Task INV66_ban_outranks_a_stale_membership_row()
     {
         using var owner = await _host.NewUserAsync();

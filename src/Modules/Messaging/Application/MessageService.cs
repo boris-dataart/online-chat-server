@@ -104,6 +104,17 @@ internal sealed partial class MessageService(
             {
                 await db.SaveChangesAsync(ct);
                 conversation = created;
+
+                // INV-70: the role check above does not hold the room, so it may have been deleted since, and RoomDeletedHandler
+                // may already have run without seeing this row; nothing would ever remove it. The room's existence, not this
+                // caller's role, decides: a ban at this moment must not delete a live room's conversation. The row is committed,
+                // so the check runs on a bounded token of its own: a client disconnect here must not skip the cleanup.
+                using var afterInsert = PostCommitScope();
+                if (!await rooms.ExistsAsync(roomId, afterInsert.Token))
+                {
+                    await db.Conversations.Where(c => c.Id == created.Id).ExecuteDeleteAsync(CancellationToken.None);
+                    return Result.Fail<ConversationDto>(new NotFoundError("room_not_found", "Room not found."));
+                }
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -187,32 +198,36 @@ internal sealed partial class MessageService(
         var commitStarted = false;
         try
         {
-            if (ids.Count == 0)
-            {
-                db.Messages.Add(message);
-                await db.SaveChangesAsync(ct); // INV-83: persisted before anything is pushed.
-            }
-            else
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+            // INV-80: ids are allocated at the INSERT but become visible at the commit, so two sends to one conversation could
+            // otherwise commit out of id order and a reader (catch-up paging, the unread count) would skip the lower id for good.
+            // Sends to the same conversation serialise from before the INSERT to the commit, so ids commit in order.
+            await LockConversationForSendAsync(conversationId, ct);
+            db.Messages.Add(message);
+            await db.SaveChangesAsync(ct); // INV-83: persisted before anything is pushed.
+            if (ids.Count > 0)
             {
                 // The message and the event that binds its files commit together (INV-95): a crash after the commit cannot lose the binding.
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-                db.Messages.Add(message);
-                await db.SaveChangesAsync(ct);
                 await outbox.EnqueueAsync(new MessageAttachmentsClaimed(conversationId, new MessageId(message.Id), me, claimToken, ids), ct);
-                commitStarted = true; // from here the outcome is unknown, so a failure must not release the claim
-                // A bounded token of its own, not the request's: a client disconnect at this moment must not abandon the commit
-                // and leave its outcome in doubt (the drafts would stay claimed with no message).
-                using var commitScope = PostCommitScope();
-                await tx.CommitAsync(commitScope.Token);
             }
+
+            commitStarted = true; // from here the outcome is unknown, so a failure must not release the claim
+            // A bounded token of its own, not the request's: a client disconnect at this moment must not abandon the commit
+            // and leave its outcome in doubt (the drafts would stay claimed with no message).
+            using var commitScope = PostCommitScope();
+            await tx.CommitAsync(commitScope.Token);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation } fk)
         {
-            // The reply target was deleted between the check and the insert; nothing was committed, so the drafts go free at once.
+            // The reply target, or the whole conversation (its room was deleted), went away between the check and the insert;
+            // nothing was committed, so the drafts go free at once.
             db.ChangeTracker.Clear();
             await ReleaseClaimAsync(claimToken);
-            return Result.Fail<MessageDto>(new ValidationError(
-                "reply_target_invalid", "A reply must reference a message in the same conversation."));
+            return fk.ConstraintName == ConversationForeignKey
+                ? Result.Fail<MessageDto>(new NotFoundError("conversation_not_found", "Conversation not found."))
+                : Result.Fail<MessageDto>(new ValidationError(
+                    "reply_target_invalid", "A reply must reference a message in the same conversation."));
         }
         catch (Exception) when (ids.Count > 0 && !commitStarted)
         {
@@ -376,15 +391,24 @@ internal sealed partial class MessageService(
 
         // The marker only moves forward. The WHERE makes a stale or repeated report touch no row, so the affected-row count
         // tells whether the marker moved (insert or advance) and only then is the user's other tabs and devices told.
-        var moved = await db.Database.ExecuteSqlAsync(
-            $"""
-            INSERT INTO messaging.read_markers (conversation_id, user_id, last_read_message_id)
-            VALUES ({conversation}, {user}, {lastReadMessageId})
-            ON CONFLICT (conversation_id, user_id)
-            DO UPDATE SET last_read_message_id = EXCLUDED.last_read_message_id
-            WHERE messaging.read_markers.last_read_message_id < EXCLUDED.last_read_message_id
-            """,
-            ct);
+        int moved;
+        try
+        {
+            moved = await db.Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO messaging.read_markers (conversation_id, user_id, last_read_message_id)
+                VALUES ({conversation}, {user}, {lastReadMessageId})
+                ON CONFLICT (conversation_id, user_id)
+                DO UPDATE SET last_read_message_id = EXCLUDED.last_read_message_id
+                WHERE messaging.read_markers.last_read_message_id < EXCLUDED.last_read_message_id
+                """,
+                ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            // The conversation was deleted (its room went away) after the access check: the same 404 as any other caller gets.
+            return Result.Fail<Unit>(new NotFoundError("conversation_not_found", "Conversation not found."));
+        }
         if (moved > 0)
         {
             await NotifyReadMarkerMovedAsync(me, conversationId, lastReadMessageId);
@@ -621,6 +645,19 @@ internal sealed partial class MessageService(
             },
             "push MessageNotification");
     }
+
+    /// <summary>
+    /// Transaction-scoped advisory lock held by every send to one conversation from before its INSERT until its commit (INV-80).
+    /// Needs an open transaction.
+    /// </summary>
+    private Task<int> LockConversationForSendAsync(ConversationId conversationId, CancellationToken ct)
+    {
+        var key = $"messaging.send:{conversationId.Value:N}";
+        return db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+    }
+
+    /// <summary>The foreign key from a message to its conversation, as named by the migrations.</summary>
+    private const string ConversationForeignKey = "fk_messages_conversations_conversation_id";
 
     /// <summary>
     /// A token for the steps that follow a commit. It deliberately ignores the request token, which a client

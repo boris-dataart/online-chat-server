@@ -6,7 +6,9 @@ using ChatServer.Shared.Http;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using FastEndpoints;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
@@ -23,6 +25,8 @@ internal sealed class UploadAttachmentEndpoint(UploadService uploads) : Endpoint
     {
         Post("/api/attachments/conversations/{conversationId}");
         AllowFileUploads(dontAutoBindFormData: true);
+        // The only endpoint allowed past the server's small default (Limits.MaxJsonRequestBytes).
+        Options(b => b.WithMetadata(new RequestSizeLimitAttribute(Limits.MaxUploadRequestBytes)));
     }
 
     public override async Task HandleAsync(CancellationToken ct)
@@ -123,6 +127,14 @@ internal sealed class DownloadAttachmentEndpoint(AttachmentAccessGuard guard, IA
             if (attachment is not null)
             {
                 content = files.OpenRead(attachment.StorageKey);
+                if (content is { CanSeek: true } && content.Length != attachment.SizeBytes)
+                {
+                    // Truncated or damaged on disk: a short body after the headers would break the connection; answer the 404.
+                    logger.LogWarning(
+                        "Attachment {AttachmentId} has {Actual} bytes on disk, not {Expected}; answering 404", id, content.Length, attachment.SizeBytes);
+                    await content.DisposeAsync();
+                    content = null;
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

@@ -38,6 +38,11 @@ internal sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> opti
             b.Property(s => s.IpAddress).HasMaxLength(64);
             b.HasIndex(s => s.TokenHash).IsUnique();
             b.HasIndex(s => s.UserId);
+            // The two sweeps of UnusedSessionSweeper: unused sessions by age, and long-closed ones (INV-28).
+            b.HasIndex(s => s.CreatedAt).HasDatabaseName("ix_sessions_unused_created_at")
+                .HasFilter("revoked_at IS NULL AND last_seen_at <= created_at");
+            b.HasIndex(s => s.ExpiresAt);
+            b.HasIndex(s => s.RevokedAt).HasFilter("revoked_at IS NOT NULL");
             b.HasOne<User>().WithMany().HasForeignKey(s => s.UserId).OnDelete(DeleteBehavior.Cascade);
         });
 
@@ -46,6 +51,7 @@ internal sealed class IdentityDbContext(DbContextOptions<IdentityDbContext> opti
             b.HasKey(t => t.Id);
             b.Property(t => t.TokenHash).HasMaxLength(32);
             b.HasIndex(t => t.TokenHash).IsUnique();
+            b.HasIndex(t => t.ExpiresAt);
             b.HasOne<User>().WithMany().HasForeignKey(t => t.UserId).OnDelete(DeleteBehavior.Cascade);
         });
     }

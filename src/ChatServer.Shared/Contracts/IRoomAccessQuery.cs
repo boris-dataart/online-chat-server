@@ -15,6 +15,12 @@ public interface IRoomAccessQuery
     Task<RoomRole> GetRoleAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken);
 
     /// <summary>
+    /// Whether the room exists right now, whoever asks. For cleanup only (a conversation created while its room was being
+    /// deleted, INV-70), never for access: access is <see cref="GetRoleAsync"/>.
+    /// </summary>
+    Task<bool> ExistsAsync(RoomId roomId, CancellationToken cancellationToken);
+
+    /// <summary>
     /// The rooms the user is a current member of. A room they are banned from is not listed, so the result agrees
     /// with <see cref="GetRoleAsync"/> (INV-66).
     /// </summary>
