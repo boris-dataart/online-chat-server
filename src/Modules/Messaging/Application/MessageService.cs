@@ -107,8 +107,10 @@ internal sealed partial class MessageService(
 
                 // INV-70: the role check above does not hold the room, so it may have been deleted since, and RoomDeletedHandler
                 // may already have run without seeing this row; nothing would ever remove it. The room's existence, not this
-                // caller's role, decides: a ban at this moment must not delete a live room's conversation.
-                if (!await rooms.ExistsAsync(roomId, ct))
+                // caller's role, decides: a ban at this moment must not delete a live room's conversation. The row is committed,
+                // so the check runs on a bounded token of its own: a client disconnect here must not skip the cleanup.
+                using var afterInsert = PostCommitScope();
+                if (!await rooms.ExistsAsync(roomId, afterInsert.Token))
                 {
                     await db.Conversations.Where(c => c.Id == created.Id).ExecuteDeleteAsync(CancellationToken.None);
                     return Result.Fail<ConversationDto>(new NotFoundError("room_not_found", "Room not found."));

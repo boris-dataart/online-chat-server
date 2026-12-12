@@ -31,6 +31,23 @@ public sealed class RoomDeletionRaceTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV70_a_disconnect_during_the_existence_check_does_not_skip_the_cleanup()
+    {
+        var gone = new RoomId(Guid.CreateVersion7());
+        using var request = new CancellationTokenSource();
+
+        // The client disconnects right after the conversation row is committed, while the room's existence is being checked.
+        using var host = fx.Isolated(new ManualClock(), inline: true, s =>
+            Decorate<IRoomAccessQuery>(s, (inner, _) => new StaleMemberRoomAccessQuery(inner, onExists: request.Cancel)));
+        await using var scope = host.Services.CreateAsyncScope();
+
+        var result = await scope.ServiceProvider.GetRequiredService<MessageService>().OpenRoomAsync(new UserId(Guid.CreateVersion7()), gone, request.Token);
+
+        Assert.Equal("room_not_found", Assert.IsType<Fail>(result.Value).Error.Code);
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM messaging.conversations WHERE room_id = $1", gone.Value));
+    }
+
+    [Fact]
     public async Task INV52_a_send_racing_the_deletion_of_its_conversation_is_404_not_a_bad_reply()
     {
         var gone = new ConversationId(Guid.CreateVersion7());
@@ -111,11 +128,15 @@ public sealed class RoomDeletionRaceTests(ChatServerFixture fx)
             (T)(original.ImplementationType is { } type ? ActivatorUtilities.CreateInstance(sp, type) : original.ImplementationFactory!(sp)), sp));
     }
 
-    private sealed class StaleMemberRoomAccessQuery(IRoomAccessQuery inner) : IRoomAccessQuery
+    private sealed class StaleMemberRoomAccessQuery(IRoomAccessQuery inner, Action? onExists = null) : IRoomAccessQuery
     {
         public Task<RoomRole> GetRoleAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken) => Task.FromResult(RoomRole.Member);
 
-        public Task<bool> ExistsAsync(RoomId roomId, CancellationToken cancellationToken) => inner.ExistsAsync(roomId, cancellationToken);
+        public Task<bool> ExistsAsync(RoomId roomId, CancellationToken cancellationToken)
+        {
+            onExists?.Invoke();
+            return inner.ExistsAsync(roomId, cancellationToken);
+        }
 
         public Task<IReadOnlyList<RoomId>> GetRoomsOfAsync(UserId userId, CancellationToken cancellationToken) => inner.GetRoomsOfAsync(userId, cancellationToken);
 
