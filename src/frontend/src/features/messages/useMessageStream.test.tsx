@@ -5,7 +5,7 @@ import { ApiContext } from '../../api/client';
 import { ApiError } from '../../api/errors';
 import { RealtimeContext } from '../../realtime/RealtimeProvider';
 import { alice, createFakeApi, createFakeHub, message, pagedHistory, type FakeApi, type FakeHub } from '../../test/fakeApi';
-import { useMessageStream } from './useMessageStream';
+import { MaxCatchUpGapPages, useMessageStream } from './useMessageStream';
 
 function setup(total: number) {
   const api: FakeApi = createFakeApi(alice);
@@ -189,5 +189,88 @@ describe('useMessageStream', () => {
 
     expect(result.current.state.messages.map((m) => m.id)).toEqual([2, 3]);
     expect(result.current.state.messages[0]).toMatchObject({ text: 'edited meanwhile' });
+  });
+
+  describe('catch-up after more pushed messages than one page (spec 4.2)', () => {
+    /** A conversation whose history grows while the hook is mounted. */
+    function growing(initial: number) {
+      const api: FakeApi = createFakeApi(alice);
+      const hub: FakeHub = createFakeHub();
+      const server = { total: initial };
+      api.messaging.history.mockImplementation(async (_id, query) => pagedHistory(server.total, 'c-1')(query?.before, query?.limit));
+      const wrapper = ({ children }: { children: ReactNode }) => (
+        <ApiContext.Provider value={api}>
+          <RealtimeContext.Provider value={hub}>{children}</RealtimeContext.Provider>
+        </ApiContext.Provider>
+      );
+      return { api, hub, server, ...renderHook(() => useMessageStream('c-1'), { wrapper }) };
+    }
+
+    const ids = (messages: { id: number }[]) => messages.map((m) => m.id);
+    const span = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
+    it('a refocus after 60 pushed messages keeps the older history the reader had loaded', async () => {
+      const { hub, server, result } = growing(120);
+      await waitFor(() => expect(result.current.state.status).toBe('ready'));
+      act(() => result.current.loadOlder());
+      await waitFor(() => expect(result.current.state.messages).toHaveLength(100)); // 21..120 on screen
+
+      server.total = 180; // another user posts 60 messages; each reaches this tab by push
+      act(() => {
+        for (let id = 121; id <= 180; id += 1) hub.emit('MessagePosted', message({ id, conversationId: 'c-1' }));
+      });
+      await act(() => result.current.catchUp());
+
+      expect(ids(result.current.state.messages)).toEqual(span(21, 180));
+      expect(result.current.state.nextBefore).toBe(21); // older history is still reachable from where the reader was
+    });
+
+    it('a gap longer than the read-back limit still restarts from the newest messages', async () => {
+      const { api, server, result } = growing(120);
+      await waitFor(() => expect(result.current.state.status).toBe('ready')); // 71..120
+      const before = api.messaging.history.mock.calls.length;
+
+      server.total = 120 + 50 * (MaxCatchUpGapPages + 2); // missed while disconnected: nothing was pushed
+      await act(() => result.current.catchUp());
+
+      expect(api.messaging.history.mock.calls.length - before).toBe(1 + MaxCatchUpGapPages);
+      const newest = server.total;
+      expect(ids(result.current.state.messages)).toEqual(span(newest - 50 * (1 + MaxCatchUpGapPages) + 1, newest));
+      expect(result.current.state.messages.some((m) => m.id <= 120)).toBe(false);
+    });
+
+    it('a catch-up replaced by a newer one stops reading older pages', async () => {
+      const { api, server, result } = growing(120);
+      await waitFor(() => expect(result.current.state.status).toBe('ready'));
+      server.total = 120 + 50 * (MaxCatchUpGapPages + 2);
+      const serve = api.messaging.history.getMockImplementation()!;
+      let newer: Promise<void> | null = null;
+      api.messaging.history.mockImplementation(async (id, query) => {
+        // A refocus lands while the first catch-up reads its first older page.
+        if (query?.before !== undefined && newer === null) newer = result.current.catchUp();
+        return serve(id, query);
+      });
+      const before = api.messaging.history.mock.calls.length;
+
+      await act(async () => {
+        await result.current.catchUp();
+        await newer;
+      });
+
+      // The first stops after its newest page and one older page; the second reads its newest page and the full read-back.
+      expect(api.messaging.history.mock.calls.length - before).toBe(2 + 1 + MaxCatchUpGapPages);
+    });
+
+    it('a catch-up whose newest page overlaps the list reads one page only', async () => {
+      const { api, server, result } = growing(120);
+      await waitFor(() => expect(result.current.state.status).toBe('ready'));
+      const before = api.messaging.history.mock.calls.length;
+
+      server.total = 130;
+      await act(() => result.current.catchUp());
+
+      expect(api.messaging.history.mock.calls.length - before).toBe(1);
+      expect(ids(result.current.state.messages)).toEqual(span(71, 130));
+    });
   });
 });

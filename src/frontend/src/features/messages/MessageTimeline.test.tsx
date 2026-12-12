@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
-import { useCallback, useRef } from 'react';
+import { createRef, useCallback, useRef, type RefObject } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { message } from '../../test/fakeApi';
 import { MessageTimeline } from './MessageTimeline';
@@ -48,9 +48,10 @@ interface HarnessProps {
   loadOlder?: () => void;
   hasOlder?: boolean;
   myId?: string;
+  controlsRef?: RefObject<{ scrollToLatest(): void } | null>;
 }
 
-function Harness({ messages, loadOlder = () => {}, hasOlder = false, myId = 'u-alice' }: HarnessProps) {
+function Harness({ messages, loadOlder = () => {}, hasOlder = false, myId = 'u-alice', controlsRef }: HarnessProps) {
   const ref = useRef<HTMLDivElement | null>(null);
   const setRef = useCallback((element: HTMLDivElement | null) => {
     ref.current = element;
@@ -66,6 +67,7 @@ function Harness({ messages, loadOlder = () => {}, hasOlder = false, myId = 'u-a
         loadOlder={loadOlder}
         myId={myId}
         myRole={null}
+        {...(controlsRef ? { controlsRef } : {})}
         access="readwrite"
         nameOf={(id) => id}
         attachmentUrl={(id) => `/api/attachments/${id}`}
@@ -129,13 +131,40 @@ describe('message timeline scrolling (spec §4.2)', () => {
     expect(screen.queryByRole('button', { name: /new message/ })).not.toBeInTheDocument();
   });
 
-  it('own message sent while scrolled up scrolls to the latest message', () => {
+  it('an own message from another tab does not move a reader who scrolled up (spec 4.2)', () => {
     const { rerender } = render(<Harness messages={range(1, 100)} />);
     const scroller = screen.getByTestId('scroller');
     scrollTo(scroller, 500);
 
-    rerender(<Harness messages={[...range(1, 100), message({ id: 101, authorId: 'u-alice', authorName: 'alice', createdAt: '2026-03-01T10:00:00Z' })]} />);
+    // Pushed by the hub: the same user sent it in another tab or on another device.
+    rerender(<Harness messages={[...range(1, 100), ...range(101, 101, 'u-alice')]} />);
+    expect(scroller.scrollTop).toBe(500);
+    expect(screen.getByRole('button', { name: /1 new message/ })).toBeInTheDocument();
+  });
+
+  it('a message sent from this tab scrolls to the latest message, also when scrolled up', () => {
+    const controls = createRef<{ scrollToLatest(): void }>();
+    const { rerender } = render(<Harness messages={range(1, 100)} controlsRef={controls} />);
+    const scroller = screen.getByTestId('scroller');
+    scrollTo(scroller, 500);
+
+    // What ChatView does on a successful send: add the message, then jump (the push may come before or after).
+    act(() => controls.current!.scrollToLatest());
+    rerender(<Harness messages={[...range(1, 100), ...range(101, 101, 'u-alice')]} controlsRef={controls} />);
     expect(scroller.scrollTop).toBe(scroller.scrollHeight);
+    expect(screen.queryByRole('button', { name: /new message/ })).not.toBeInTheDocument();
+  });
+
+  it('a message sent from this tab whose push arrived first still ends at the latest message', () => {
+    const controls = createRef<{ scrollToLatest(): void }>();
+    const { rerender } = render(<Harness messages={range(1, 100)} controlsRef={controls} />);
+    const scroller = screen.getByTestId('scroller');
+    scrollTo(scroller, 500);
+
+    rerender(<Harness messages={[...range(1, 100), ...range(101, 101, 'u-alice')]} controlsRef={controls} />);
+    act(() => controls.current!.scrollToLatest());
+    expect(scroller.scrollTop).toBe(scroller.scrollHeight);
+    expect(screen.queryByRole('button', { name: /new message/ })).not.toBeInTheDocument();
   });
 
   it('asks for older messages when the reader gets near the top, and only then', () => {

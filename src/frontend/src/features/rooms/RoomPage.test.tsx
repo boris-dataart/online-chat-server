@@ -205,6 +205,40 @@ describe('Room members and presence', () => {
     ]);
   });
 
+  it('member menu makes an admin only after a modal confirmation (spec 4.5)', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom('Owner');
+    renderApp(api, '/rooms/r-1');
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+
+    await user.click(await within(info).findByRole('button', { name: 'Actions for bob' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Make admin' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Make admin' });
+    expect(api.rooms.grantAdmin).not.toHaveBeenCalled();
+
+    await user.click(within(dialog).getByRole('button', { name: 'Make admin' }));
+    expect(api.rooms.grantAdmin).toHaveBeenCalledWith('r-1', 'u-bob');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Make admin' })).not.toBeInTheDocument());
+  });
+
+  it('member menu removes an admin only after a modal confirmation, and Cancel changes nothing (spec 4.5)', async () => {
+    const user = userEvent.setup();
+    const api = memberRoom('Owner');
+    renderApp(api, '/rooms/r-1');
+    const info = await screen.findByRole('complementary', { name: 'Room info' });
+
+    await user.click(await within(info).findByRole('button', { name: 'Actions for dave' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Remove admin' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Remove admin' });
+    await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    expect(api.rooms.revokeAdmin).not.toHaveBeenCalled();
+
+    await user.click(within(info).getByRole('button', { name: 'Actions for dave' }));
+    await user.click(screen.getByRole('menuitem', { name: 'Remove admin' }));
+    await user.click(within(await screen.findByRole('dialog', { name: 'Remove admin' })).getByRole('button', { name: 'Remove admin' }));
+    expect(api.rooms.revokeAdmin).toHaveBeenCalledWith('r-1', 'u-dave');
+  });
+
   it('INV41_the_member_menu_blocks_a_user_after_a_confirmation_that_lists_the_effects', async () => {
     const user = userEvent.setup();
     const api = memberRoom('Member');

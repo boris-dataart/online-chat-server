@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { useApi } from '../../api/client';
-import { describeError } from '../../api/errors';
 import type { MemberView, RoomView } from '../../api/rooms';
 import { InfoPanelId, useInfoDrawer, useRegisterInfoPanel } from '../../shell/InfoDrawer';
 import styles from '../../shell/shell.module.css';
@@ -49,6 +48,7 @@ export function RoomInfoPanel({ room, members, myId, onChanged, membersLoading =
   const navigate = useNavigate();
   const [dialog, setDialog] = useState<Dialog>(null);
   const [removing, setRemoving] = useState<MemberView | null>(null);
+  const [roleChange, setRoleChange] = useState<{ member: MemberView; grant: boolean } | null>(null);
   const [blocking, setBlocking] = useState<MemberView | null>(null);
   const [status, setStatus] = useState<{ tone: 'success' | 'error'; text: string } | null>(null);
   const statusOf = useWatchedPresence(`room-${room.id}`, (members ?? []).map((m) => m.userId));
@@ -67,18 +67,6 @@ export function RoomInfoPanel({ room, members, myId, onChanged, membersLoading =
 
   const owner = members?.find((m) => m.role === 'Owner');
   const admins = members?.filter((m) => m.role === 'Admin') ?? [];
-
-  async function run(action: () => Promise<void>, done?: string) {
-    setStatus(null);
-    try {
-      await action();
-      if (done) setStatus({ tone: 'success', text: done });
-    } catch (error) {
-      setStatus({ tone: 'error', text: describeError(error) });
-    } finally {
-      onChanged();
-    }
-  }
 
   function actionsFor(member: MemberView): MenuAction[] {
     const target = { userId: member.userId, role: member.role };
@@ -104,10 +92,10 @@ export function RoomInfoPanel({ room, members, myId, onChanged, membersLoading =
       });
     }
     if (canGrantAdmin(room.myRole, target)) {
-      list.push({ label: 'Make admin', onSelect: () => void run(() => rooms.grantAdmin(room.id, member.userId)) });
+      list.push({ label: 'Make admin', onSelect: () => setRoleChange({ member, grant: true }) });
     }
     if (canRevokeAdmin(room.myRole, myId, target)) {
-      list.push({ label: 'Remove admin', onSelect: () => void run(() => rooms.revokeAdmin(room.id, member.userId)) });
+      list.push({ label: 'Remove admin', onSelect: () => setRoleChange({ member, grant: false }) });
     }
     if (canRemoveMember(room.myRole, myId, target)) {
       list.push({ label: 'Remove and ban', danger: true, onSelect: () => setRemoving(member) });
@@ -242,6 +230,34 @@ export function RoomInfoPanel({ room, members, myId, onChanged, membersLoading =
               Remove <strong>{removing.username}</strong> from <strong>#{room.name}</strong>? They are banned until an admin
               unbans them.
             </p>
+          </ConfirmDialog>
+        ) : null}
+        {roleChange ? (
+          // Spec §4.5: admin actions are reached from menus and carried out through modal dialogs, "manage admins" included.
+          <ConfirmDialog
+            title={roleChange.grant ? 'Make admin' : 'Remove admin'}
+            confirmLabel={roleChange.grant ? 'Make admin' : 'Remove admin'}
+            onClose={() => setRoleChange(null)}
+            describeFailure={describeMemberActionError}
+            onFailed={onChanged}
+            onConfirm={async () => {
+              const { member, grant } = roleChange;
+              await (grant ? rooms.grantAdmin(room.id, member.userId) : rooms.revokeAdmin(room.id, member.userId));
+              setRoleChange(null);
+              onChanged();
+            }}
+          >
+            {roleChange.grant ? (
+              <p>
+                Make <strong>{roleChange.member.username}</strong> an admin of <strong>#{room.name}</strong>? Admins can remove and ban
+                members, manage the ban list and delete messages.
+              </p>
+            ) : (
+              <p>
+                Remove admin rights from <strong>{roleChange.member.username}</strong> in <strong>#{room.name}</strong>? They stay a
+                member.
+              </p>
+            )}
           </ConfirmDialog>
         ) : null}
         {blocking ? (
