@@ -20,6 +20,7 @@ var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
 
 // --- Infrastructure ------------------------------------------------------------------------
+// The hard ceiling, for the upload endpoint; every other request is lowered to Limits.MaxJsonRequestBytes (INV-13, RequestBodyLimit).
 builder.WebHost.ConfigureKestrel(k => k.Limits.MaxRequestBodySize = Limits.MaxUploadRequestBytes);
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(_ =>
@@ -66,6 +67,7 @@ if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
     await app.Services.MigrateModulesAsync(app.Lifetime.ApplicationStopping);
 }
 
+app.UseRequestBodyLimit();
 app.UseTrustedProxyHeaders();
 app.UseHubOriginGuard();
 app.UseAuthRateLimiting();

@@ -6,7 +6,9 @@ using ChatServer.Shared.Http;
 using ChatServer.Shared.Primitives;
 using ChatServer.Shared.Results;
 using FastEndpoints;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
@@ -23,6 +25,8 @@ internal sealed class UploadAttachmentEndpoint(UploadService uploads) : Endpoint
     {
         Post("/api/attachments/conversations/{conversationId}");
         AllowFileUploads(dontAutoBindFormData: true);
+        // The only endpoint allowed past the server's small default (Limits.MaxJsonRequestBytes).
+        Options(b => b.WithMetadata(new RequestSizeLimitAttribute(Limits.MaxUploadRequestBytes)));
     }
 
     public override async Task HandleAsync(CancellationToken ct)

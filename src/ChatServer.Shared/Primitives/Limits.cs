@@ -15,8 +15,14 @@ public static class Limits
     /// <summary>INV-12: files ≤ 20 MB (spec §3.4).</summary>
     public const long MaxFileBytes = 20L * 1024 * 1024;
 
-    /// <summary>Request-body ceiling: largest attachment plus multipart/comment overhead.</summary>
+    /// <summary>Request-body ceiling of the upload endpoint: largest attachment plus multipart/comment overhead.</summary>
     public const long MaxUploadRequestBytes = MaxFileBytes + (1L * 1024 * 1024);
+
+    /// <summary>
+    /// Request-body ceiling of every other endpoint. The largest JSON body is a presence snapshot of 1,000 ids (about 40 KB);
+    /// anything bigger is refused with 413 before it is buffered, so an anonymous caller cannot make the server parse 21 MB.
+    /// </summary>
+    public const long MaxJsonRequestBytes = 64 * 1024;
 
     /// <summary>INV-02: a single room holds at most 1,000 participants (spec §3.1).</summary>
     public const int MaxRoomParticipants = 1000;
