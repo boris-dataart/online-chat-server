@@ -13,8 +13,9 @@ internal sealed record PresenceUpdate(Guid UserId, string Status)
 
 /// <summary>
 /// INV-04: fans a status change out to everyone who may see it. Observers come from every registered
-/// <see cref="IPresenceObserverSource"/> (friends, room co-members), merged without duplicates. Offline observers
-/// are skipped: they load a snapshot when they next connect.
+/// <see cref="IPresenceObserverSource"/> (friends, room co-members), merged without duplicates, plus the user themself, whose
+/// other tabs show their own status in member lists. Offline observers are skipped: they load a snapshot when they next connect.
+/// (An offline subject has no tab left to tell, so the same filter skips them.)
 /// </summary>
 internal sealed partial class PresenceChangedHandler(
     IEnumerable<IPresenceObserverSource> sources,
@@ -43,8 +44,8 @@ internal sealed partial class PresenceChangedHandler(
             }
         }
 
-        observers.Remove(integrationEvent.UserId);
-        var online = observers.Where(o => tracker.GetStatus(o) != PresenceStatus.Offline).ToList();
+        observers.Add(integrationEvent.UserId);
+        var online = observers.Where(o => tracker.PeekStatus(o) != PresenceStatus.Offline).ToList();
         if (online.Count == 0)
         {
             return;

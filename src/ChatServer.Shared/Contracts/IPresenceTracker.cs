@@ -14,5 +14,12 @@ public interface IPresenceTracker
 
     void TabDisconnected(UserId userId, string connectionId);
 
+    /// <summary>
+    /// The status to show an observer (the presence snapshot, the friends list). If it differs from the last status pushed, the
+    /// next sweep pushes again, so a state shorter than one sweep that a reader saw is corrected (INV-32).
+    /// </summary>
     PresenceStatus GetStatus(UserId userId);
+
+    /// <summary>The live status for internal decisions, such as who is online to receive a push. Schedules no corrective push.</summary>
+    PresenceStatus PeekStatus(UserId userId);
 }

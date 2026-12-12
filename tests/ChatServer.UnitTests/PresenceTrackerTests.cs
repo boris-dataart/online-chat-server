@@ -90,4 +90,57 @@ public sealed class PresenceTrackerTests
         Assert.Equal([(_user, PresenceStatus.Offline)], _tracker.CollectChanges());
         Assert.Empty(_tracker.CollectChanges());
     }
+
+    [Fact]
+    public void INV32_a_read_inside_a_reload_gap_is_corrected_by_the_next_sweep()
+    {
+        _tracker.TabConnected(_user, "old-tab");
+        Assert.Equal([(_user, PresenceStatus.Online)], _tracker.CollectChanges());
+
+        // A reload: the old tab is gone and the new one is not connected yet when an observer takes a snapshot.
+        _tracker.TabDisconnected(_user, "old-tab");
+        Assert.Equal(PresenceStatus.Offline, _tracker.GetStatus(_user));
+        _tracker.TabConnected(_user, "new-tab");
+
+        // No change since the last report, but the observer saw Offline: the sweep pushes Online once to correct it.
+        Assert.Equal([(_user, PresenceStatus.Online)], _tracker.CollectChanges());
+        Assert.Empty(_tracker.CollectChanges());
+    }
+
+    [Fact]
+    public void INV32_a_read_of_a_tab_that_closes_within_one_sweep_is_corrected_by_the_next_sweep()
+    {
+        _tracker.TabConnected(_user, "brief-tab");
+        Assert.Equal(PresenceStatus.Online, _tracker.GetStatus(_user)); // read before any sweep reported it
+        _tracker.TabDisconnected(_user, "brief-tab");
+
+        Assert.Equal([(_user, PresenceStatus.Offline)], _tracker.CollectChanges());
+        Assert.Empty(_tracker.CollectChanges());
+    }
+
+    [Fact]
+    public void INV32_the_fanout_observer_filter_does_not_force_a_repeat_push()
+    {
+        _tracker.TabConnected(_user, "old-tab");
+        Assert.Equal([(_user, PresenceStatus.Online)], _tracker.CollectChanges());
+
+        // The fan-out filters observers by status; nobody is shown that read, so a reload gap it sees needs no repair.
+        _tracker.TabDisconnected(_user, "old-tab");
+        Assert.Equal(PresenceStatus.Offline, _tracker.PeekStatus(_user));
+        _tracker.TabConnected(_user, "new-tab");
+
+        Assert.Empty(_tracker.CollectChanges());
+    }
+
+    [Fact]
+    public void A_read_that_matches_the_reported_status_pushes_nothing()
+    {
+        _tracker.TabConnected(_user, "tab-1");
+        Assert.Equal([(_user, PresenceStatus.Online)], _tracker.CollectChanges());
+
+        Assert.Equal(PresenceStatus.Online, _tracker.GetStatus(_user));
+        Assert.Equal(PresenceStatus.Offline, _tracker.GetStatus(UserId.New())); // a user with no record
+
+        Assert.Empty(_tracker.CollectChanges());
+    }
 }

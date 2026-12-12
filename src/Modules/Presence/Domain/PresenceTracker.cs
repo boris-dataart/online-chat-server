@@ -55,11 +55,21 @@ internal sealed class PresenceTracker(TimeProvider clock, IOptions<PresenceOptio
         }
     }
 
+    /// <summary>
+    /// The live status. A read can see a state that lasts less than one sweep (a reload's gap between the old tab's disconnect
+    /// and the new tab's connect) and that therefore is never pushed. Such a read makes the next sweep push the status it finds
+    /// even if it equals the one last reported, so an observer that read the brief state is corrected within one tick (INV-32).
+    /// </summary>
     public PresenceStatus GetStatus(UserId userId)
-        => _users.TryGetValue(userId, out var tabs) ? tabs.Status(clock.GetUtcNow(), _afkThreshold) : PresenceStatus.Offline;
+        => _users.TryGetValue(userId, out var tabs) ? tabs.Read(clock.GetUtcNow(), _afkThreshold) : PresenceStatus.Offline;
+
+    /// <summary>The live status without the repair of <see cref="GetStatus"/>: nobody is shown this read.</summary>
+    public PresenceStatus PeekStatus(UserId userId)
+        => _users.TryGetValue(userId, out var tabs) ? tabs.Peek(clock.GetUtcNow(), _afkThreshold) : PresenceStatus.Offline;
 
     /// <summary>
-    /// Returns users whose aggregated status differs from the last one reported, and records the new one.
+    /// Returns users whose aggregated status differs from the last one reported, or whose status a read saw differ from it since
+    /// the last sweep (see <see cref="GetStatus"/>), and records the new one.
     /// Users that went offline and were reported are dropped from memory.
     /// </summary>
     public IReadOnlyList<(UserId UserId, PresenceStatus Status)> CollectChanges()
@@ -87,6 +97,9 @@ internal sealed class PresenceTracker(TimeProvider clock, IOptions<PresenceOptio
         private readonly Lock _gate = new();
         private readonly Dictionary<string, DateTimeOffset> _lastActivity = new(StringComparer.Ordinal);
         private PresenceStatus _reported = PresenceStatus.Offline;
+
+        /// <summary>A read returned a status other than <see cref="_reported"/>: the next sweep pushes even without a change.</summary>
+        private bool _readUnreported;
 
         private bool _retired;
 
@@ -137,7 +150,21 @@ internal sealed class PresenceTracker(TimeProvider clock, IOptions<PresenceOptio
             }
         }
 
-        public PresenceStatus Status(DateTimeOffset now, TimeSpan afkThreshold)
+        public PresenceStatus Read(DateTimeOffset now, TimeSpan afkThreshold)
+        {
+            lock (_gate)
+            {
+                var status = Compute(now, afkThreshold);
+                if (status != _reported)
+                {
+                    _readUnreported = true;
+                }
+
+                return status;
+            }
+        }
+
+        public PresenceStatus Peek(DateTimeOffset now, TimeSpan afkThreshold)
         {
             lock (_gate)
             {
@@ -150,7 +177,9 @@ internal sealed class PresenceTracker(TimeProvider clock, IOptions<PresenceOptio
             lock (_gate)
             {
                 status = Compute(now, afkThreshold);
-                if (status == _reported)
+                var mustRepair = _readUnreported;
+                _readUnreported = false;
+                if (status == _reported && !mustRepair)
                 {
                     return false;
                 }
