@@ -29,7 +29,7 @@ public sealed class OptionsLimitTests
     }
 
     [Fact]
-    public void INV102_the_upload_budget_must_fit_the_largest_file_and_its_window_one_minute_to_one_day()
+    public void INV103_the_upload_budget_must_fit_the_largest_file_and_its_window_one_minute_to_one_day()
     {
         var validator = new AttachmentStorageOptionsValidator();
         static AttachmentStorageOptions With(long budget, int minutes, long maxFile = Limits.MaxFileBytes, long maxImage = Limits.MaxImageBytes)

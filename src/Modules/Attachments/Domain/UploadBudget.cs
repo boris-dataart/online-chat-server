@@ -1,7 +1,7 @@
 namespace ChatServer.Modules.Attachments.Domain;
 
 /// <summary>
-/// The per-user upload budget (INV-102, ADR-0038): the bytes a user uploads in any rolling window are limited. An upload
+/// The per-user upload budget (INV-103, ADR-0043): the bytes a user uploads in any rolling window are limited. An upload
 /// counts as at least one file-system block, the space even an empty file takes, so a flood of tiny files is limited too.
 /// </summary>
 internal static class UploadBudget

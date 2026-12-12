@@ -1,6 +1,6 @@
-# ADR-0038: Each user has an upload budget per rolling hour
+# ADR-0043: Each user has an upload budget per rolling hour
 
-- **Status:** Accepted, 2026-12-12. Adds a limit next to [ADR-0035](0035-keep-unsent-draft-uploads.md), whose decision stands: nothing deletes an upload by age. It closes the part of ADR-0035's accepted trade-off that let one account fill the volume at any speed. Rule: INV-102.
+- **Status:** Accepted, 2026-12-12. Adds a limit next to [ADR-0035](0035-keep-unsent-draft-uploads.md), whose decision stands: nothing deletes an upload by age. It closes the part of ADR-0035's accepted trade-off that let one account fill the volume at any speed. Rule: INV-103.
 
 ## Context
 Spec §5 keeps every upload until its room is deleted, and ADR-0035 removed the draft sweep to follow it. Nothing limited how much a user could upload. A signed-in user with write access to one chat, even their own private room or a personal chat, could loop `POST /api/attachments/conversations/{id}` and store 20 MB drafts until the volume was full. The full volume would break uploads for everyone, and `AttachmentStorageHealthCheck` would fail readiness. INV-98 limits only the authentication endpoints.

@@ -29,7 +29,7 @@ internal sealed partial class UploadService(
             : Result.Fail<Unit>(new NotFoundError("conversation_not_found", "Conversation not found."));
 
     /// <param name="requestLength">The request's <c>Content-Length</c>, if sent: the budget is checked against it before the
-    /// body is read (INV-102). The exact check uses the bytes actually stored.</param>
+    /// body is read (INV-103). The exact check uses the bytes actually stored.</param>
     public async Task<Result<AttachmentDto>> StoreAsync(
         UserId me, ConversationId conversationId, string? comment, string? fileName, Stream body, long? requestLength, CancellationToken ct)
     {
@@ -44,7 +44,7 @@ internal sealed partial class UploadService(
                 "comment_too_long", $"Comment is limited to {Limits.MaxAttachmentCommentLength} characters."));
         }
 
-        // Refuse before reading the body when the declared size cannot fit (INV-102), so a user near the budget cannot make
+        // Refuse before reading the body when the declared size cannot fit (INV-103), so a user near the budget cannot make
         // the server write large bodies only to refuse them. The exact check, with the real size, runs under the user's
         // lock just before the insert.
         var largest = Math.Max(options.Value.MaxFileBytes, options.Value.MaxImageBytes);
@@ -84,7 +84,7 @@ internal sealed partial class UploadService(
             }
 
             // The budget check and the insert run under a per-user lock, so parallel uploads cannot all pass a check that
-            // counts none of the others (INV-102). The row's time is read under the lock, the same instant the check uses, so
+            // counts none of the others (INV-103). The row's time is read under the lock, the same instant the check uses, so
             // no window can hold more than the budget.
             await using var tx = await db.Database.BeginTransactionAsync(ct);
             await db.Database.ExecuteSqlAsync(
@@ -156,7 +156,7 @@ internal sealed partial class UploadService(
     private const string BudgetLockPrefix = "attachments.upload-budget:";
 
     /// <summary>
-    /// Refuses an upload that would take the user's uploads in the rolling window past the budget (INV-102). Retry-After is
+    /// Refuses an upload that would take the user's uploads in the rolling window past the budget (INV-103). Retry-After is
     /// when enough of the oldest uploads have left the window for this one to fit.
     /// </summary>
     private async Task<Result<Unit>> CheckBudgetAsync(UserId me, long charge, DateTimeOffset now, CancellationToken ct)

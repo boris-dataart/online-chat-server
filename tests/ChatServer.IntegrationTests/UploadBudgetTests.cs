@@ -12,7 +12,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace ChatServer.IntegrationTests;
 
 /// <summary>
-/// INV-102 (ADR-0038): each user may upload at most <c>Attachments:UploadBudgetBytes</c> in any rolling
+/// INV-103 (ADR-0043): each user may upload at most <c>Attachments:UploadBudgetBytes</c> in any rolling
 /// <c>Attachments:UploadBudgetWindowMinutes</c>, and every upload counts as at least 4 KiB. An upload past the budget is
 /// refused 429 with <c>Retry-After</c>, and nothing it sent is kept. These hosts use a small budget and a clock the test moves.
 /// </summary>
@@ -24,7 +24,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
 
     [Fact]
-    public async Task INV102_an_upload_that_would_pass_the_budget_is_refused_429_with_retry_after_and_its_file_is_removed()
+    public async Task INV103_an_upload_that_would_pass_the_budget_is_refused_429_with_retry_after_and_its_file_is_removed()
     {
         var (host, files, _) = Host();
         using var __ = host;
@@ -43,7 +43,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task INV102_an_upload_whose_declared_length_cannot_fit_is_refused_before_its_body_is_stored()
+    public async Task INV103_an_upload_whose_declared_length_cannot_fit_is_refused_before_its_body_is_stored()
     {
         var (host, files, _) = Host();
         using var __ = host;
@@ -59,7 +59,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task INV102_a_user_whose_budget_cannot_take_even_the_smallest_upload_is_refused_before_the_body_is_stored()
+    public async Task INV103_a_user_whose_budget_cannot_take_even_the_smallest_upload_is_refused_before_the_body_is_stored()
     {
         var (host, files, _) = Host();
         using var __ = host;
@@ -76,7 +76,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task INV102_the_budget_frees_as_uploads_leave_the_rolling_window()
+    public async Task INV103_the_budget_frees_as_uploads_leave_the_rolling_window()
     {
         var (host, _, clock) = Host();
         using var __ = host;
@@ -97,7 +97,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task INV102_the_budget_is_per_user()
+    public async Task INV103_the_budget_is_per_user()
     {
         var (host, _, _) = Host();
         using var __ = host;
@@ -118,7 +118,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task INV102_every_upload_counts_as_at_least_4_KiB_so_tiny_files_cannot_flood_the_volume()
+    public async Task INV103_every_upload_counts_as_at_least_4_KiB_so_tiny_files_cannot_flood_the_volume()
     {
         var (host, _, _) = Host();
         using var __ = host;
@@ -136,7 +136,7 @@ public sealed class UploadBudgetTests(ChatServerFixture fx)
     }
 
     [Fact]
-    public async Task INV102_parallel_uploads_never_take_more_than_the_budget()
+    public async Task INV103_parallel_uploads_never_take_more_than_the_budget()
     {
         var (host, _, _) = Host();
         using var __ = host;

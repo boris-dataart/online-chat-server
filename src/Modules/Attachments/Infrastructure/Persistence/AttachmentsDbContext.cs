@@ -30,7 +30,7 @@ internal sealed class AttachmentsDbContext(DbContextOptions<AttachmentsDbContext
             b.HasIndex(a => a.StorageKey).IsUnique();
             b.HasIndex(a => a.ConversationId);
             b.HasIndex(a => a.MessageId);
-            // The upload budget sums one user's recent uploads (INV-102); the size is included so the index alone answers it.
+            // The upload budget sums one user's recent uploads (INV-103); the size is included so the index alone answers it.
             b.HasIndex(a => new { a.UploaderId, a.CreatedAt }).IncludeProperties(a => a.SizeBytes);
             // Claims are looked up by token when a send releases or binds them (ADR-0024); most rows have none.
             b.HasIndex(a => a.ClaimToken).HasFilter("claim_token IS NOT NULL");

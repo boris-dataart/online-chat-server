@@ -20,7 +20,7 @@ public sealed class AttachmentStorageOptions
     public long MaxImageBytes { get; set; } = Limits.MaxImageBytes;
 
     /// <summary>
-    /// The most one user may upload in any rolling <see cref="UploadBudgetWindowMinutes"/> (INV-102, ADR-0038). Not in the
+    /// The most one user may upload in any rolling <see cref="UploadBudgetWindowMinutes"/> (INV-103, ADR-0043). Not in the
     /// spec: it keeps one account from filling the volume, since uploads are never deleted by age (INV-101).
     /// </summary>
     public long UploadBudgetBytes { get; set; } = DefaultUploadBudgetBytes;

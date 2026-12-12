@@ -11,7 +11,7 @@ describe('describeComposerError', () => {
     expect(result.followUp).toBe('none');
   });
 
-  it('INV102_a_spent_upload_budget_says_when_uploads_work_again_in_minutes', () => {
+  it('INV103_a_spent_upload_budget_says_when_uploads_work_again_in_minutes', () => {
     const at = (seconds: number | undefined) =>
       describeComposerError(new ApiError(429, { code: 'upload_budget_exceeded', retryAfterSeconds: seconds })).message;
 

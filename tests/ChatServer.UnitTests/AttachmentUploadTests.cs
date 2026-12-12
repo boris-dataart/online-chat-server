@@ -133,7 +133,7 @@ public sealed class UploadBudgetRuleTests
     [InlineData(4096, 4096)]
     [InlineData(4097, 4097)]
     [InlineData(20 * 1024 * 1024, 20 * 1024 * 1024)]
-    public void INV102_an_upload_counts_as_at_least_one_4_KiB_block(long size, long charge)
+    public void INV103_an_upload_counts_as_at_least_one_4_KiB_block(long size, long charge)
         => Assert.Equal(charge, UploadBudget.Charge(size));
 
     [Theory]
@@ -141,7 +141,7 @@ public sealed class UploadBudgetRuleTests
     [InlineData(100L, 4096L)]
     [InlineData(8192L + 50_000, 50_000L)] // less the multipart allowance
     [InlineData(50_000_000L, 20L * 1024 * 1024)] // never more than the largest allowed upload
-    public void INV102_the_charge_before_the_body_is_read_is_a_lower_bound_from_the_declared_length(long? length, long charge)
+    public void INV103_the_charge_before_the_body_is_read_is_a_lower_bound_from_the_declared_length(long? length, long charge)
         => Assert.Equal(charge, UploadBudget.DeclaredCharge(length, 20 * 1024 * 1024));
 
     [Theory]
@@ -150,7 +150,7 @@ public sealed class UploadBudgetRuleTests
     [InlineData(0, 1)]
     [InlineData(-5_000, 1)]
     [InlineData(59_001, 60)]
-    public void INV102_retry_after_is_whole_seconds_rounded_up_and_at_least_one(long milliseconds, int seconds)
+    public void INV103_retry_after_is_whole_seconds_rounded_up_and_at_least_one(long milliseconds, int seconds)
     {
         var now = new DateTimeOffset(2026, 12, 12, 10, 0, 0, TimeSpan.Zero);
         Assert.Equal(seconds, UploadBudget.RetryAfterSeconds(now.AddMilliseconds(milliseconds), now));
