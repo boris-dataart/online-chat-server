@@ -198,6 +198,19 @@ internal sealed partial class MessageService(
         var commitStarted = false;
         try
         {
+            // INV-41, INV-68: the check at the top ran before the claim, a cross-module call that can last long enough for a ban,
+            // an unfriend or a removal to commit. Check again before the transaction, not inside it: the check reads other modules'
+            // data through their own connections, and taking one while holding this send's connection and the conversation lock
+            // could starve the pool under a burst of sends to one conversation. What remains is the lock wait and the insert (an
+            // accepted trade-off). A send without files has nothing slow between the first check and here, so it is not checked
+            // twice. Inside this try, a fault or a cancellation of the check frees the drafts through the catch below.
+            if (ids.Count > 0
+                && AccessRules.RequireWrite(await access.GetAccessOrDenyAsync(conversationId, me, logger, ct)) is Fail lost)
+            {
+                await ReleaseClaimAsync(claimToken); // no message exists, so the drafts go free at once
+                return lost;
+            }
+
             await using var tx = await db.Database.BeginTransactionAsync(ct);
 
             // INV-80: ids are allocated at the INSERT but become visible at the commit, so two sends to one conversation could
@@ -277,6 +290,13 @@ internal sealed partial class MessageService(
         if (message.Edit(me.Value, text, hasAttachments, clock.GetUtcNow()) is Fail rejected)
         {
             return rejected;
+        }
+
+        // INV-41, INV-68: check again right before the write, as SendAsync does after a claim, so an edit never lands after a ban
+        // or removal that committed while it was being prepared (its attachment lookup is a cross-module call).
+        if (AccessRules.RequireWrite(await access.GetAccessOrDenyAsync(conversationId, me, logger, ct)) is Fail lost)
+        {
+            return lost;
         }
 
         try
