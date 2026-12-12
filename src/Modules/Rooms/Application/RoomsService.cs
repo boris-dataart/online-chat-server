@@ -498,21 +498,33 @@ internal sealed class RoomsService(
 
     public async Task<Result<Unit>> UnbanAsync(UserId actor, Guid roomId, UserId target, CancellationToken ct)
     {
-        var role = await RoleOfAsync(roomId, actor.Value, ct);
-        if (role == RoomRole.None)
+        // Under the room lock like every other membership change (INV-66): the actor's role and the ban are read and the ban
+        // lifted in one step, so a removal (with its ban) of the actor that commits meanwhile cannot be undone by this request.
+        await using (var tx = await db.Database.BeginTransactionAsync(ct))
         {
-            return Result.Fail<Unit>(RoomNotFound);
-        }
+            if (await LockRoomAsync(roomId, ct) is null)
+            {
+                return Result.Fail<Unit>(RoomNotFound);
+            }
 
-        if (RoomPolicy.CanModerate(role) is Fail denied)
-        {
-            return Result.Fail<Unit>(denied.Error);
-        }
+            var role = await RoleOfAsync(roomId, actor.Value, ct);
+            if (role == RoomRole.None)
+            {
+                return Result.Fail<Unit>(RoomNotFound);
+            }
 
-        var removed = await db.Bans.Where(b => b.RoomId == roomId && b.UserId == target.Value).ExecuteDeleteAsync(ct);
-        if (removed == 0)
-        {
-            return Result.Fail<Unit>(new NotFoundError("rooms.ban_not_found", "The user is not banned from this room."));
+            if (RoomPolicy.CanModerate(role) is Fail denied)
+            {
+                return Result.Fail<Unit>(denied.Error);
+            }
+
+            var removed = await db.Bans.Where(b => b.RoomId == roomId && b.UserId == target.Value).ExecuteDeleteAsync(ct);
+            if (removed == 0)
+            {
+                return Result.Fail<Unit>(new NotFoundError("rooms.ban_not_found", "The user is not banned from this room."));
+            }
+
+            await tx.CommitAsync(ct);
         }
 
         await pushes.AccessChangedAsync(roomId, [target.Value]);
