@@ -23,19 +23,45 @@ public sealed partial class ModuleOutbox<TContext>(
 
     public async Task EnqueueAsync<TEvent>(TEvent integrationEvent, CancellationToken cancellationToken)
         where TEvent : IDurableIntegrationEvent
+        => await EnqueueManyAsync([integrationEvent], cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="EnqueueAsync"/> for many events in one round trip (a deleted room's members, ADR-0041). Rows are
+    /// delivered after anything this scope enqueued earlier. Same rule: inside the transaction that makes the change.
+    /// </summary>
+    public async Task EnqueueManyAsync<TEvent>(IReadOnlyCollection<TEvent> integrationEvents, CancellationToken cancellationToken)
+        where TEvent : IDurableIntegrationEvent
     {
         if (db.Database.CurrentTransaction is null)
         {
             throw new InvalidOperationException("Enqueue inside the transaction that makes the change, or the event is not atomic with it.");
         }
 
+        if (integrationEvents.Count == 0)
+        {
+            return;
+        }
+
+        var rows = integrationEvents.Select(ToRow).ToList();
+        db.Set<OutboxMessage>().AddRange(rows);
+        await db.SaveChangesAsync(cancellationToken);
+        foreach (var row in rows)
+        {
+            db.Entry(row).State = EntityState.Detached;
+            _enqueued.Add(row.Id);
+        }
+    }
+
+    private OutboxMessage ToRow<TEvent>(TEvent integrationEvent)
+        where TEvent : IDurableIntegrationEvent
+    {
         if (integrationEvent is IntegrationEvent { OccurredAt: var at } unstamped && at == default)
         {
             // `with` clones the runtime type, so the cast back to TEvent is safe.
             integrationEvent = (TEvent)(object)(unstamped with { OccurredAt = clock.GetUtcNow() });
         }
 
-        var row = new OutboxMessage
+        return new OutboxMessage
         {
             Id = integrationEvent.EventId,
             Type = DurableEventRegistry.NameOf(integrationEvent.GetType()),
@@ -43,10 +69,6 @@ public sealed partial class ModuleOutbox<TContext>(
             OccurredAt = integrationEvent.OccurredAt,
             NextAttemptAt = clock.GetUtcNow(),
         };
-        db.Set<OutboxMessage>().Add(row);
-        await db.SaveChangesAsync(cancellationToken);
-        db.Entry(row).State = EntityState.Detached;
-        _enqueued.Add(row.Id);
     }
 
     /// <summary>
@@ -54,7 +76,16 @@ public sealed partial class ModuleOutbox<TContext>(
     /// cancellation: the rows are durable, a failure only means "later", and a client that disconnects after the
     /// commit must not delay the cleanup (INV-25, INV-70).
     /// </summary>
-    public async Task DispatchAsync()
+    public Task DispatchAsync() => DispatchCoreAsync(CancellationToken.None);
+
+    /// <summary>
+    /// <see cref="DispatchAsync"/> for an event handler that dispatches what it enqueued (ADR-0041). Pass the handler's own
+    /// token: this nested dispatch then ends when the outer dispatch's budget does, instead of opening a fresh budget of
+    /// its own. Never pass a request token.
+    /// </summary>
+    public Task DispatchWithinAsync(CancellationToken handlerCancellation) => DispatchCoreAsync(handlerCancellation);
+
+    private async Task DispatchCoreAsync(CancellationToken handlerCancellation)
     {
         if (_enqueued.Count == 0)
         {
@@ -70,7 +101,8 @@ public sealed partial class ModuleOutbox<TContext>(
 
         // Bounded: a hung handler must not hold the request. Half the claim timeout leaves the rest to the background
         // dispatcher well before the claim would expire; whatever is unfinished is released and retried there.
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(Math.Max(1, options.Value.LockTimeoutSeconds / 2.0)));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(handlerCancellation);
+        deadline.CancelAfter(TimeSpan.FromSeconds(Math.Max(1, options.Value.LockTimeoutSeconds / 2.0)));
         try
         {
             await processor.ProcessAsync(ids, deadline.Token);

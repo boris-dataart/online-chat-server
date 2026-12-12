@@ -311,11 +311,9 @@ internal sealed class RoomsService(
         // Same transaction as the delete (INV-95): the purge (INV-70) cannot be lost, and RoomDeleted is first in
         // delivery order so a failing per-member handler can never hold it back (ADR-0029 §3).
         await outbox.EnqueueAsync(new RoomDeleted(new RoomId(roomId)), ct);
-        foreach (var member in members)
-        {
-            await outbox.EnqueueAsync(
-                new RoomMemberRemoved(new RoomId(roomId), new UserId(member.UserId), removedBy, Banned: false, member.JoinedAt), ct);
-        }
+        // One round trip for up to 1,000 rows while the room row is locked, not one per member (ADR-0041).
+        await outbox.EnqueueManyAsync(
+            members.ConvertAll(m => new RoomMemberRemoved(new RoomId(roomId), new UserId(m.UserId), removedBy, Banned: false, m.JoinedAt)), ct);
 
         return (memberIds, inviteeIds);
     }
