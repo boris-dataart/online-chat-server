@@ -14,6 +14,9 @@ internal sealed class RoomAccessQuery(RoomsDbContext db) : IRoomAccessQuery
     public Task<RoomRole> GetRoleAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken)
         => db.CurrentRoleAsync(roomId.Value, userId.Value, cancellationToken);
 
+    public Task<bool> ExistsAsync(RoomId roomId, CancellationToken cancellationToken)
+        => db.Rooms.AsNoTracking().AnyAsync(r => r.Id == roomId.Value, cancellationToken);
+
     public Task<DateTimeOffset?> GetMembershipVersionAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken)
         => db.CurrentMembershipVersionAsync(roomId.Value, userId.Value, cancellationToken);
 

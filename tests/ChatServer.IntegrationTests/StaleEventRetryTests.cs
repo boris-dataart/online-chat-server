@@ -433,6 +433,8 @@ public sealed class StaleEventRetryTests(ChatServerFixture fx)
 
         public Task<IReadOnlyList<RoomId>> GetRoomsOfAsync(UserId userId, CancellationToken cancellationToken) => inner.GetRoomsOfAsync(userId, cancellationToken);
 
+        public Task<bool> ExistsAsync(RoomId roomId, CancellationToken cancellationToken) => inner.ExistsAsync(roomId, cancellationToken);
+
         public async Task<DateTimeOffset?> GetMembershipVersionAsync(RoomId roomId, UserId userId, CancellationToken cancellationToken)
         {
             var version = await inner.GetMembershipVersionAsync(roomId, userId, cancellationToken);

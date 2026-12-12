@@ -104,6 +104,15 @@ internal sealed partial class MessageService(
             {
                 await db.SaveChangesAsync(ct);
                 conversation = created;
+
+                // INV-70: the role check above does not hold the room, so it may have been deleted since, and RoomDeletedHandler
+                // may already have run without seeing this row; nothing would ever remove it. The room's existence, not this
+                // caller's role, decides: a ban at this moment must not delete a live room's conversation.
+                if (!await rooms.ExistsAsync(roomId, ct))
+                {
+                    await db.Conversations.Where(c => c.Id == created.Id).ExecuteDeleteAsync(CancellationToken.None);
+                    return Result.Fail<ConversationDto>(new NotFoundError("room_not_found", "Room not found."));
+                }
             }
             catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.UniqueViolation })
             {
@@ -207,13 +216,16 @@ internal sealed partial class MessageService(
             using var commitScope = PostCommitScope();
             await tx.CommitAsync(commitScope.Token);
         }
-        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
+        catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation } fk)
         {
-            // The reply target was deleted between the check and the insert; nothing was committed, so the drafts go free at once.
+            // The reply target, or the whole conversation (its room was deleted), went away between the check and the insert;
+            // nothing was committed, so the drafts go free at once.
             db.ChangeTracker.Clear();
             await ReleaseClaimAsync(claimToken);
-            return Result.Fail<MessageDto>(new ValidationError(
-                "reply_target_invalid", "A reply must reference a message in the same conversation."));
+            return fk.ConstraintName == ConversationForeignKey
+                ? Result.Fail<MessageDto>(new NotFoundError("conversation_not_found", "Conversation not found."))
+                : Result.Fail<MessageDto>(new ValidationError(
+                    "reply_target_invalid", "A reply must reference a message in the same conversation."));
         }
         catch (Exception) when (ids.Count > 0 && !commitStarted)
         {
@@ -377,15 +389,24 @@ internal sealed partial class MessageService(
 
         // The marker only moves forward. The WHERE makes a stale or repeated report touch no row, so the affected-row count
         // tells whether the marker moved (insert or advance) and only then is the user's other tabs and devices told.
-        var moved = await db.Database.ExecuteSqlAsync(
-            $"""
-            INSERT INTO messaging.read_markers (conversation_id, user_id, last_read_message_id)
-            VALUES ({conversation}, {user}, {lastReadMessageId})
-            ON CONFLICT (conversation_id, user_id)
-            DO UPDATE SET last_read_message_id = EXCLUDED.last_read_message_id
-            WHERE messaging.read_markers.last_read_message_id < EXCLUDED.last_read_message_id
-            """,
-            ct);
+        int moved;
+        try
+        {
+            moved = await db.Database.ExecuteSqlAsync(
+                $"""
+                INSERT INTO messaging.read_markers (conversation_id, user_id, last_read_message_id)
+                VALUES ({conversation}, {user}, {lastReadMessageId})
+                ON CONFLICT (conversation_id, user_id)
+                DO UPDATE SET last_read_message_id = EXCLUDED.last_read_message_id
+                WHERE messaging.read_markers.last_read_message_id < EXCLUDED.last_read_message_id
+                """,
+                ct);
+        }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.ForeignKeyViolation)
+        {
+            // The conversation was deleted (its room went away) after the access check: the same 404 as any other caller gets.
+            return Result.Fail<Unit>(new NotFoundError("conversation_not_found", "Conversation not found."));
+        }
         if (moved > 0)
         {
             await NotifyReadMarkerMovedAsync(me, conversationId, lastReadMessageId);
@@ -636,6 +657,9 @@ internal sealed partial class MessageService(
         var key = $"messaging.send:{conversationId.Value:N}";
         return db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
     }
+
+    /// <summary>The foreign key from a message to its conversation, as named by the migrations.</summary>
+    private const string ConversationForeignKey = "fk_messages_conversations_conversation_id";
 
     private static CancellationTokenSource PostCommitScope() => new(PostCommitBudget);
 
