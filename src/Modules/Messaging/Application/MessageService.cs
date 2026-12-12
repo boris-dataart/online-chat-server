@@ -187,24 +187,25 @@ internal sealed partial class MessageService(
         var commitStarted = false;
         try
         {
-            if (ids.Count == 0)
-            {
-                db.Messages.Add(message);
-                await db.SaveChangesAsync(ct); // INV-83: persisted before anything is pushed.
-            }
-            else
+            await using var tx = await db.Database.BeginTransactionAsync(ct);
+
+            // INV-80: ids are allocated at the INSERT but become visible at the commit, so two sends to one conversation could
+            // otherwise commit out of id order and a reader (catch-up paging, the unread count) would skip the lower id for good.
+            // Sends to the same conversation serialise from before the INSERT to the commit, so ids commit in order.
+            await LockConversationForSendAsync(conversationId, ct);
+            db.Messages.Add(message);
+            await db.SaveChangesAsync(ct); // INV-83: persisted before anything is pushed.
+            if (ids.Count > 0)
             {
                 // The message and the event that binds its files commit together (INV-95): a crash after the commit cannot lose the binding.
-                await using var tx = await db.Database.BeginTransactionAsync(ct);
-                db.Messages.Add(message);
-                await db.SaveChangesAsync(ct);
                 await outbox.EnqueueAsync(new MessageAttachmentsClaimed(conversationId, new MessageId(message.Id), me, claimToken, ids), ct);
-                commitStarted = true; // from here the outcome is unknown, so a failure must not release the claim
-                // A bounded token of its own, not the request's: a client disconnect at this moment must not abandon the commit
-                // and leave its outcome in doubt (the drafts would stay claimed with no message).
-                using var commitScope = PostCommitScope();
-                await tx.CommitAsync(commitScope.Token);
             }
+
+            commitStarted = true; // from here the outcome is unknown, so a failure must not release the claim
+            // A bounded token of its own, not the request's: a client disconnect at this moment must not abandon the commit
+            // and leave its outcome in doubt (the drafts would stay claimed with no message).
+            using var commitScope = PostCommitScope();
+            await tx.CommitAsync(commitScope.Token);
         }
         catch (DbUpdateException ex) when (ex.InnerException is PostgresException { SqlState: PostgresErrorCodes.ForeignKeyViolation })
         {
@@ -626,6 +627,16 @@ internal sealed partial class MessageService(
     /// A token for the steps that follow a commit. It deliberately ignores the request token, which a client
     /// disconnect cancels, and is bounded so a hung push cannot hold the request forever.
     /// </summary>
+    /// <summary>
+    /// Transaction-scoped advisory lock held by every send to one conversation from before its INSERT until its commit (INV-80).
+    /// Needs an open transaction.
+    /// </summary>
+    private Task<int> LockConversationForSendAsync(ConversationId conversationId, CancellationToken ct)
+    {
+        var key = $"messaging.send:{conversationId.Value:N}";
+        return db.Database.ExecuteSqlAsync($"SELECT pg_advisory_xact_lock(hashtextextended({key}, 0))", ct);
+    }
+
     private static CancellationTokenSource PostCommitScope() => new(PostCommitBudget);
 
     private static readonly TimeSpan PostCommitBudget = TimeSpan.FromSeconds(30);
