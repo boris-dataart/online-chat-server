@@ -127,6 +127,14 @@ internal sealed class DownloadAttachmentEndpoint(AttachmentAccessGuard guard, IA
             if (attachment is not null)
             {
                 content = files.OpenRead(attachment.StorageKey);
+                if (content is { CanSeek: true } && content.Length != attachment.SizeBytes)
+                {
+                    // Truncated or damaged on disk: a short body after the headers would break the connection; answer the 404.
+                    logger.LogWarning(
+                        "Attachment {AttachmentId} has {Actual} bytes on disk, not {Expected}; answering 404", id, content.Length, attachment.SizeBytes);
+                    await content.DisposeAsync();
+                    content = null;
+                }
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
