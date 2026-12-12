@@ -170,7 +170,6 @@ export function MessageTimeline({
     rows,
     canLoadOlder: hasOlder && olderStatus === 'idle',
     loadOlder,
-    myId,
   });
 
   useEffect(() => {

@@ -16,7 +16,6 @@ interface Options {
   /** Whether another older page may be requested now (history remains, none in flight, none failed). */
   canLoadOlder: boolean;
   loadOlder(): void;
-  myId: string;
 }
 
 export interface TimelineScroll {
@@ -50,7 +49,7 @@ interface Anchor {
  *
  * Browser scroll anchoring is switched off in CSS: this hook is the only thing that moves `scrollTop` for content changes.
  */
-export function useTimelineScroll({ scrollRef, rows, canLoadOlder, loadOlder, myId }: Options): TimelineScroll {
+export function useTimelineScroll({ scrollRef, rows, canLoadOlder, loadOlder }: Options): TimelineScroll {
   // Measured row heights by message id. Mutated only from layout effects and observer callbacks; `tick` re-renders after a change.
   const [heights] = useState(() => new Map<number, number>());
   const [tick, setTick] = useState(0);
@@ -179,10 +178,10 @@ export function useTimelineScroll({ scrollRef, rows, canLoadOlder, loadOlder, my
     if (!element) return;
 
     const appended = previous.lastId === null ? 0 : rows.filter((row) => row.message.id > previous.lastId!).length;
-    const ownAppended = appended > 0 && lastRow?.message.authorId === myId;
 
-    if (pinnedRef.current || ownAppended) {
-      if (ownAppended && !pinnedRef.current) setPinned(true);
+    // Only the reader's position decides (spec §4.2). A message of the user's own is no exception: it may come from another tab
+    // or device while this one reads older history. The tab that sent it scrolls itself (`scrollToLatest` after the send).
+    if (pinnedRef.current) {
       element.scrollTop = element.scrollHeight;
       syncViewport(element);
       return;
@@ -196,7 +195,7 @@ export function useTimelineScroll({ scrollRef, rows, canLoadOlder, loadOlder, my
       syncViewport(element);
     }
     if (appended > 0) setNewCount((count) => count + appended);
-  }, [rows, indexById, scrollRef, heightAt, myId, syncViewport, setPinned]);
+  }, [rows, indexById, scrollRef, heightAt, syncViewport]);
 
   // After every render: learn the real height of the rendered rows, then put the reader's row back where it was.
   // eslint-disable-next-line react-hooks/exhaustive-deps

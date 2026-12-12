@@ -23,8 +23,8 @@ internal sealed class PresenceSnapshotValidator : Validator<PresenceSnapshotRequ
 
 /// <summary>
 /// Initial status load for the client's contact and member lists; later changes arrive as pushes.
-/// Only users the caller may observe (friends, room co-members: a symmetric relation, so the caller's observers)
-/// are reported; any other id is silently omitted so the endpoint cannot probe arbitrary accounts.
+/// Only the caller themself and the users the caller may observe (friends, room co-members: a symmetric relation, so the
+/// caller's observers) are reported; any other id is silently omitted so the endpoint cannot probe arbitrary accounts.
 /// A POST because 1,000 ids do not fit in a query string.
 /// </summary>
 internal sealed class PresenceSnapshotEndpoint(IPresenceTracker tracker, IEnumerable<IPresenceObserverSource> sources)
@@ -40,7 +40,7 @@ internal sealed class PresenceSnapshotEndpoint(IPresenceTracker tracker, IEnumer
             return;
         }
 
-        var visible = new HashSet<UserId>();
+        var visible = new HashSet<UserId> { me }; // the caller's own status, as room member lists show it
         foreach (var source in sources)
         {
             try

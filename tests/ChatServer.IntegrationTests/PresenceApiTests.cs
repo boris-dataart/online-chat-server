@@ -93,6 +93,26 @@ public sealed class PresenceApiTests(ChatServerFixture fx)
     }
 
     [Fact]
+    public async Task INV04_a_user_sees_their_own_status_in_the_snapshot_and_in_pushes()
+    {
+        var (factory, world, _, subject) = await SetupAsync(afkSeconds: 1);
+        using var _ = factory;
+        await using var tab = world.Connect(subject);
+        var afk = Subscribe.To(tab, "PresenceChanged", p => Is(p, subject, "afk"));
+        await tab.StartAsync(TestContext.Current.CancellationToken);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+
+        // A room member list includes the viewer: their own row must not default to offline.
+        using var response = await subject.Http.PostAsJsonAsync(
+            "/api/presence/snapshot", new { userIds = new[] { subject.Id } }, TestContext.Current.CancellationToken);
+        var view = await response.Content.ReadFromJsonAsync<PresenceView>(TestContext.Current.CancellationToken);
+        Assert.Contains(Assert.Single(view!.Users).Status, new[] { "online", "afk" }); // afk if the 1 s threshold passed meanwhile
+
+        // Idle in every tab: their own tabs are told they are AFK, as observers are.
+        await World.NextAsync(afk, TimeSpan.FromSeconds(1) + Budget);
+    }
+
+    [Fact]
     public async Task Snapshot_reports_status_only_for_users_the_caller_may_observe_and_caps_the_request_size()
     {
         var (factory, world, watcher, subject) = await SetupAsync(afkSeconds: 60);

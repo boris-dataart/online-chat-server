@@ -15,6 +15,13 @@ function lostAccess(error: unknown): boolean {
   return error instanceof ApiError && error.status === 404;
 }
 
+/**
+ * How many older pages a catch-up reads to reach what the list already covers, before it gives up and restarts the list.
+ * Five pages (250 messages at the default page size) cover a busy room seen by a tab that stayed connected, so that tab keeps its
+ * loaded history and the reader's place (spec §4.2); a longer gap still restarts the list (ADR-0042).
+ */
+export const MaxCatchUpGapPages = 5;
+
 export interface MessageStream {
   state: StreamState;
   /** Loads the next older page. Does nothing while one is in flight, at the start of history, or after revocation. */
@@ -141,7 +148,23 @@ export function useMessageStream(conversationId: string): MessageStream {
     // Out-of-order answers are dropped (ADR-0017), and a push applied meanwhile is kept by the reducer.
     const ticket = (ticketRef.current += 1);
     try {
-      const { page, replay } = await snapshot(() => messaging.history(conversationId, { signal: abortSignal() }));
+      const covered = current.snapshotNewest;
+      const { page, replay } = await snapshot(async () => {
+        const signal = abortSignal();
+        const newest = await messaging.history(conversationId, { signal });
+        // The newest page alone may start above everything a snapshot covered (more messages arrived than one page, all of them
+        // pushed). The reducer would then restart the list from that page. Read back until the pages meet the covered range instead.
+        const messages = [...newest.messages];
+        let nextBefore = newest.nextBefore;
+        // A newer catch-up or a revocation makes this one moot: stop reading pages whose answer would be dropped anyway.
+        const stillWanted = () => ticket === ticketRef.current && !stateRef.current.revoked;
+        for (let extra = 0; extra < MaxCatchUpGapPages && nextBefore !== null && (messages.at(-1)?.id ?? 0) > covered && stillWanted(); extra += 1) {
+          const older = await messaging.history(conversationId, { before: nextBefore, signal });
+          messages.push(...older.messages);
+          nextBefore = older.nextBefore;
+        }
+        return { messages, nextBefore };
+      });
       if (ticket === ticketRef.current) dispatch({ type: 'caughtUp', page, replay });
     } catch (error) {
       guard(error); // a transient failure keeps what is on screen

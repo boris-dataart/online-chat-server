@@ -33,22 +33,35 @@ public sealed class PresenceFanOutTests
 
         var push = Assert.Single(_notifier.UserPushes);
         Assert.Equal("PresenceChanged", push.EventName);
-        Assert.Equal(new HashSet<UserId> { friend, coMember, both }, [.. push.Users]);
-        Assert.Equal(3, push.Users.Count);
+        Assert.Equal(new HashSet<UserId> { friend, coMember, both, _subject }, [.. push.Users]); // the subject's own tabs too
+        Assert.Equal(4, push.Users.Count);
     }
 
     [Fact]
-    public async Task Observers_that_are_offline_or_the_subject_themself_are_skipped()
+    public async Task INV04_offline_observers_are_skipped_and_the_subject_is_told_its_own_status()
     {
         var online = UserId.New();
         var offline = UserId.New();
         Connect(online);
         _tracker.TabConnected(_subject, "tab");
-        var handler = Handler(new FakeSource(online, offline, _subject));
+        var handler = Handler(new FakeSource(online, offline));
 
         await handler.HandleAsync(new PresenceChanged(_subject, PresenceStatus.Online), CancellationToken.None);
 
-        Assert.Equal([online], Assert.Single(_notifier.UserPushes).Users);
+        // The subject's own tabs show their status in room member lists, so they are told too.
+        Assert.Equal(new HashSet<UserId> { online, _subject }, [.. Assert.Single(_notifier.UserPushes).Users]);
+    }
+
+    [Fact]
+    public async Task INV04_a_subject_that_went_offline_is_not_pushed_to_itself()
+    {
+        var friend = UserId.New();
+        Connect(friend);
+        var handler = Handler(new FakeSource(friend));
+
+        await handler.HandleAsync(new PresenceChanged(_subject, PresenceStatus.Offline), CancellationToken.None);
+
+        Assert.Equal([friend], Assert.Single(_notifier.UserPushes).Users);
     }
 
     [Fact]
