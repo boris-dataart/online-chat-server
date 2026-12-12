@@ -1,5 +1,6 @@
 using System.Text.RegularExpressions;
 using ChatServer.Modules.Identity;
+using ChatServer.Modules.Attachments;
 
 namespace ChatServer.UnitTests;
 
@@ -66,6 +67,22 @@ public sealed partial class ComposeDefaultsTests
 
         Assert.DoesNotContain("SignInBrake__Enabled", compose, StringComparison.Ordinal);
         Assert.True(new SignInBrakeOptionsValidator().Validate(null, defaults).Succeeded);
+    }
+
+    [Fact]
+    public void INV90_INV103_default_compose_sets_the_upload_budget_with_defaults_that_match_the_options_and_documents_them()
+    {
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+        var env = File.ReadAllText(Path.Combine(RepositoryRoot(), ".env.example"));
+        foreach (var (key, variable, value) in new[]
+        {
+            ("UploadBudgetBytes", "ATTACHMENTS_UPLOAD_BUDGET_BYTES", AttachmentStorageOptions.DefaultUploadBudgetBytes),
+            ("UploadBudgetWindowMinutes", "ATTACHMENTS_UPLOAD_BUDGET_WINDOW_MINUTES", (long)AttachmentStorageOptions.DefaultUploadBudgetWindowMinutes),
+        })
+        {
+            Assert.Contains($"Attachments__{key}: ${{{variable}:-{value}}}", compose, StringComparison.Ordinal);
+            Assert.Contains($"\n{variable}={value}\n", env, StringComparison.Ordinal);
+        }
     }
 
     [Fact]
