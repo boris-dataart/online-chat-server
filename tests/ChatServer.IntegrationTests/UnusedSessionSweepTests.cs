@@ -142,6 +142,48 @@ public sealed class UnusedSessionSweepTests(ChatServerFixture fx)
     private const string Where =
         "s.user_agent = $2 AND s.user_id = (SELECT id FROM identity.users WHERE normalized_username = upper($1))";
 
+    [Fact]
+    public async Task INV28_sessions_and_reset_tokens_closed_longer_than_the_retention_are_purged_and_live_ones_kept()
+    {
+        var (user, live, token) = await fx.CreateUserWithSessionAsync();
+        var revokedLongAgo = await SeedSessionAsync(user, "now() - interval '30 days'", "now() + interval '1 day'", "now() - interval '25 hours'");
+        var expiredLongAgo = await SeedSessionAsync(user, "now() - interval '40 days'", "now() - interval '25 hours'", null);
+        var revokedRecently = await SeedSessionAsync(user, "now() - interval '2 days'", "now() + interval '1 day'", "now() - interval '1 hour'");
+        var expiredRecently = await SeedSessionAsync(user, "now() - interval '2 days'", "now() - interval '1 hour'", null);
+        var oldToken = await SeedResetTokenAsync(user, "now() - interval '25 hours'");
+        var liveToken = await SeedResetTokenAsync(user, "now() + interval '1 hour'");
+
+        await fx.Factory.Services.GetServices<IHostedService>().OfType<UnusedSessionSweeper>().Single().PurgeClosedAsync(Ct);
+
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.sessions WHERE id = ANY($1)", new[] { revokedLongAgo, expiredLongAgo }));
+        Assert.Equal(3L, await fx.ScalarAsync<long>(
+            "SELECT count(*) FROM identity.sessions WHERE id = ANY($1)", new[] { live, revokedRecently, expiredRecently }));
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.password_reset_tokens WHERE id = $1", oldToken));
+        Assert.Equal(1L, await fx.ScalarAsync<long>("SELECT count(*) FROM identity.password_reset_tokens WHERE id = $1", liveToken));
+
+        using var me = await GetAsync("/api/identity/me", token); // the live session still signs in
+        Assert.Equal(HttpStatusCode.OK, me.StatusCode);
+    }
+
+    private async Task<Guid> SeedSessionAsync(Guid user, string createdAt, string expiresAt, string? revokedAt)
+    {
+        var id = Guid.CreateVersion7();
+        await fx.ExecuteAsync(
+            "INSERT INTO identity.sessions (id, user_id, token_hash, is_persistent, created_at, last_seen_at, expires_at, revoked_at) " +
+            $"VALUES ($1, $2, $3, true, {createdAt}, {createdAt}, {expiresAt}, {revokedAt ?? "NULL"})",
+            id, user, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        return id;
+    }
+
+    private async Task<Guid> SeedResetTokenAsync(Guid user, string expiresAt)
+    {
+        var id = Guid.CreateVersion7();
+        await fx.ExecuteAsync(
+            $"INSERT INTO identity.password_reset_tokens (id, user_id, token_hash, created_at, expires_at) VALUES ($1, $2, $3, now() - interval '2 days', {expiresAt})",
+            id, user, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+        return id;
+    }
+
     private Task<int> SweepAsync(int batchSize = UnusedSessionSweeper.DefaultBatchSize)
         => fx.Factory.Services.GetServices<IHostedService>().OfType<UnusedSessionSweeper>().Single().SweepOnceAsync(Ct, batchSize);
 

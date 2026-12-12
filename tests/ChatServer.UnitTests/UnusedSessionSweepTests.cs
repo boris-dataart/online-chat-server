@@ -103,6 +103,15 @@ public sealed class UnusedSessionSweepTests
     public void Boundary_options_are_accepted(int ttlMinutes, int intervalSeconds)
         => Assert.True(Validate(new SessionSweepOptions { UnusedSessionTtlMinutes = ttlMinutes, UnusedSweepIntervalSeconds = intervalSeconds }).Succeeded);
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    [InlineData(24, true)]
+    [InlineData(720, true)]
+    [InlineData(721, false)]
+    public void INV28_closed_session_retention_is_validated_at_startup(int hours, bool valid)
+        => Assert.Equal(valid, Validate(new SessionSweepOptions { ClosedRetentionHours = hours }).Succeeded);
+
     private static ValidateOptionsResult Validate(SessionSweepOptions options)
         => new SessionSweepOptionsValidator().Validate(null, options);
 }

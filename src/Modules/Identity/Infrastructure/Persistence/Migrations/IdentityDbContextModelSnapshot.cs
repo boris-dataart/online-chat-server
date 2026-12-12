@@ -16,7 +16,7 @@ partial class IdentityDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261211170940_AddRetentionIndexes";
+    public override string LastMigrationId => "20261212053943_AddSessionRetentionIndexes";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -59,6 +59,9 @@ partial class IdentityDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id")
                     .HasName("pk_password_reset_tokens");
+
+                b.HasIndex("ExpiresAt")
+                    .HasDatabaseName("ix_password_reset_tokens_expires_at");
 
                 b.HasIndex("TokenHash")
                     .IsUnique()
@@ -119,6 +122,17 @@ partial class IdentityDbContextModelSnapshot : ModelSnapshot
 
                 b.HasKey("Id")
                     .HasName("pk_sessions");
+
+                b.HasIndex("CreatedAt")
+                    .HasDatabaseName("ix_sessions_unused_created_at")
+                    .HasFilter("revoked_at IS NULL AND last_seen_at <= created_at");
+
+                b.HasIndex("ExpiresAt")
+                    .HasDatabaseName("ix_sessions_expires_at");
+
+                b.HasIndex("RevokedAt")
+                    .HasDatabaseName("ix_sessions_revoked_at")
+                    .HasFilter("revoked_at IS NOT NULL");
 
                 b.HasIndex("TokenHash")
                     .IsUnique()
