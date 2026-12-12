@@ -107,12 +107,33 @@ public sealed partial class ComposeDefaultsTests
         Assert.DoesNotContain("Email__Provider: Dev", compose, StringComparison.Ordinal);
         foreach (var variable in new[]
         {
-            "EMAIL_FROM", "EMAIL_PUBLIC_BASE_URL", "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT", "EMAIL_SMTP_SECURITY",
+            "EMAIL_FROM", "EMAIL_SMTP_HOST", "EMAIL_SMTP_PORT", "EMAIL_SMTP_SECURITY",
             "EMAIL_SMTP_USER", "EMAIL_SMTP_PASSWORD", "MAILPIT_HTTP_PORT",
         })
         {
             Assert.Contains($"\n{variable}=", env, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void INV90_INV100_reset_link_base_url_defaults_to_the_web_client_port()
+    {
+        // A moved WEB_HTTP_PORT must move the link in the reset mail with it, as it moves the hub origin.
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+        var env = File.ReadAllText(Path.Combine(RepositoryRoot(), ".env.example"));
+
+        Assert.Contains("Email__PublicBaseUrl: ${EMAIL_PUBLIC_BASE_URL:-http://localhost:${WEB_HTTP_PORT:-8081}}", compose, StringComparison.Ordinal);
+        Assert.Contains("\n# EMAIL_PUBLIC_BASE_URL=http://localhost:8081\n", env, StringComparison.Ordinal);
+        Assert.DoesNotContain("\nEMAIL_PUBLIC_BASE_URL=", env, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void INV90_postgres_is_healthy_only_once_it_accepts_tcp_connections()
+    {
+        // On a fresh volume the image's temporary init server listens on the Unix socket only; a socket check passes early.
+        var compose = File.ReadAllText(Path.Combine(RepositoryRoot(), "docker-compose.yml"));
+
+        Assert.Contains("pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}", compose, StringComparison.Ordinal);
     }
 
     [Fact]

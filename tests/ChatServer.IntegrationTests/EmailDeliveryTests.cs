@@ -152,6 +152,29 @@ public sealed class EmailDeliveryTests(ChatServerFixture fx)
         Assert.Contains("Email:Smtp:Host", failure.ToString(), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task INV100_a_host_with_a_bad_configuration_refuses_to_start_before_it_migrates()
+    {
+        // A database that does not exist yet: migrating would create it, so its absence shows no migration ran.
+        var database = $"never_{Guid.NewGuid():N}";
+        var connection = new Npgsql.NpgsqlConnectionStringBuilder(fx.ConnectionString) { Database = database }.ConnectionString;
+        using var host = fx.Factory.WithWebHostBuilder(b =>
+        {
+            b.UseSetting("ConnectionStrings:Chat", connection);
+            b.UseSetting("Email:Provider", "Smtp");
+            b.UseSetting("Email:Smtp:Host", "");
+        });
+
+        var failure = await Assert.ThrowsAnyAsync<Exception>(async () =>
+        {
+            using var client = host.CreateClient();
+            await client.GetAsync(new Uri("/health/live", UriKind.Relative), Ct);
+        });
+
+        Assert.Contains("Email:Smtp:Host", failure.ToString(), StringComparison.Ordinal);
+        Assert.Equal(0L, await fx.ScalarAsync<long>("SELECT count(*) FROM pg_database WHERE datname = $1", database));
+    }
+
     private async Task<long> PendingMailRowsAsync(string email)
         => await fx.ScalarAsync<long>(
             "SELECT count(*) FROM identity.outbox_messages WHERE type = 'PasswordResetRequested' AND processed_at IS NULL AND payload ->> 'email' = $1", email);

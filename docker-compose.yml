@@ -17,7 +17,9 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      # Over TCP (-h): on a fresh volume the image first runs a temporary server on the Unix socket only, which a socket
+      # check would report as ready while chatserver still cannot connect (INV-90).
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
       interval: 5s
       timeout: 3s
       retries: 20
@@ -45,7 +47,7 @@ services:
       # in .env. A deployment with no relay host refuses to start instead of silently sending nothing (INV-100).
       Email__Provider: Smtp
       Email__From: ${EMAIL_FROM:-Chat <no-reply@chat.localhost>}
-      Email__PublicBaseUrl: ${EMAIL_PUBLIC_BASE_URL:-http://localhost:8081}
+      Email__PublicBaseUrl: ${EMAIL_PUBLIC_BASE_URL:-http://localhost:${WEB_HTTP_PORT:-8081}}
       Email__Smtp__Host: ${EMAIL_SMTP_HOST:-mailpit}
       Email__Smtp__Port: ${EMAIL_SMTP_PORT:-1025}
       Email__Smtp__Security: ${EMAIL_SMTP_SECURITY:-None}

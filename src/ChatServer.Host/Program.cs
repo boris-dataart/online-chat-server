@@ -62,10 +62,9 @@ builder.Services.AddHealthChecks()
 
 var app = builder.Build();
 
-if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
-{
-    await app.Services.MigrateModulesAsync(app.Lifetime.ApplicationStopping);
-}
+// Every ValidateOnStart option (Email/INV-100, Outbox, RateLimiting, Attachments, ...) is checked before the database is
+// touched: a release with a bad configuration must refuse to start without first migrating the live schema.
+await app.Services.GetRequiredService<Microsoft.Extensions.Options.IAsyncStartupValidator>().ValidateAsync(app.Lifetime.ApplicationStopping);
 
 app.UseRequestBodyLimit();
 app.UseTrustedProxyHeaders();
@@ -84,6 +83,13 @@ app.MapHub<ChatHub>(ChatHub.Path);
 
 app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
 app.MapHealthChecks("/health/ready", new HealthCheckOptions { Predicate = c => c.Tags.Contains("ready") });
+
+// Last before serving: the pipeline above has resolved its own settings (the hub origin allow-list among them), so a bad
+// configuration has already stopped the Host before any migration runs.
+if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
+{
+    await app.Services.MigrateModulesAsync(app.Lifetime.ApplicationStopping);
+}
 
 await app.RunAsync();
 
