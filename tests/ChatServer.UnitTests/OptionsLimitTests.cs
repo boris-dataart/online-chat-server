@@ -29,6 +29,25 @@ public sealed class OptionsLimitTests
     }
 
     [Fact]
+    public void INV103_the_upload_budget_must_fit_the_largest_file_and_its_window_one_minute_to_one_day()
+    {
+        var validator = new AttachmentStorageOptionsValidator();
+        static AttachmentStorageOptions With(long budget, int minutes, long maxFile = Limits.MaxFileBytes, long maxImage = Limits.MaxImageBytes)
+            => new() { RootPath = "/data", UploadBudgetBytes = budget, UploadBudgetWindowMinutes = minutes, MaxFileBytes = maxFile, MaxImageBytes = maxImage };
+
+        Assert.Equal(500L * 1024 * 1024, new AttachmentStorageOptions().UploadBudgetBytes);
+        Assert.Equal(60, new AttachmentStorageOptions().UploadBudgetWindowMinutes);
+        Assert.True(validator.Validate(null, With(Limits.MaxFileBytes, 1)).Succeeded);
+        Assert.True(validator.Validate(null, With(Limits.MaxFileBytes, 24 * 60)).Succeeded);
+        Assert.True(validator.Validate(null, With(Limits.MaxFileBytes - 1, 60)).Failed);
+        Assert.True(validator.Validate(null, With(4_000, 60, maxFile: 4_000, maxImage: 4_001)).Failed);
+        Assert.True(validator.Validate(null, With(4_000, 60, maxFile: 4_000, maxImage: 4_000)).Failed); // below the 4 KiB charge
+        Assert.True(validator.Validate(null, With(4_096, 60, maxFile: 4_000, maxImage: 4_000)).Succeeded);
+        Assert.True(validator.Validate(null, With(Limits.MaxFileBytes, 0)).Failed);
+        Assert.True(validator.Validate(null, With(Limits.MaxFileBytes, (24 * 60) + 1)).Failed);
+    }
+
+    [Fact]
     public void INV31_afk_threshold_cannot_exceed_spec()
     {
         var validator = new PresenceOptionsValidator();
