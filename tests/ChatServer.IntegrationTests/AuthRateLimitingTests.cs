@@ -108,13 +108,38 @@ public sealed class AuthRateLimitingTests(ChatServerFixture fx)
         using var anonymous2 = await SendAsync(client, "DELETE", "/api/identity/account", "198.51.100.1");
         Assert.Equal(HttpStatusCode.TooManyRequests, anonymous2.StatusCode);
 
+        var (_, _, token) = await fx.CreateUserWithSessionAsync();
         using var withSession = new HttpRequestMessage(HttpMethod.Delete, Route("/api/identity/account"));
         withSession.Headers.TryAddWithoutValidation("X-Forwarded-For", "198.51.100.1");
-        withSession.Headers.TryAddWithoutValidation("Cookie", "chat_session=some-session-token");
+        withSession.Headers.TryAddWithoutValidation("Cookie", $"chat_session={token}");
         using var signedIn = await client.SendAsync(withSession, Ct);
 
         Assert.NotEqual(HttpStatusCode.TooManyRequests, anonymous1.StatusCode);
         Assert.NotEqual(HttpStatusCode.TooManyRequests, signedIn.StatusCode);
+    }
+
+    [Fact]
+    public async Task INV98_made_up_session_cookies_spend_the_address_budget_and_add_no_limiter_entries()
+    {
+        using var factory = Limited(new ManualClock(), passwordChange: 2);
+        using var client = factory.CreateClient();
+        var limiter = factory.Services.GetRequiredService<ChatServer.Host.Infrastructure.RateLimiting.AuthRateLimiter>();
+        var before = limiter.TrackedClients;
+
+        var statuses = new List<HttpStatusCode>();
+        for (var i = 0; i < 20; i++)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, Route("/api/identity/password/change"));
+            request.Headers.TryAddWithoutValidation("X-Forwarded-For", "198.51.100.7");
+            request.Headers.TryAddWithoutValidation("Cookie", $"chat_session={Guid.NewGuid():N}"); // a new made-up cookie every time
+            request.Content = JsonContent.Create(new { currentPassword = Password, newPassword = Password + "x" });
+            using var response = await client.SendAsync(request, Ct);
+            statuses.Add(response.StatusCode);
+        }
+
+        Assert.Equal([HttpStatusCode.Unauthorized, HttpStatusCode.Unauthorized], statuses.Take(2));
+        Assert.All(statuses.Skip(2), s => Assert.Equal(HttpStatusCode.TooManyRequests, s));
+        Assert.Equal(before + 1, limiter.TrackedClients); // the address's own bucket, not one per cookie
     }
 
     [Fact]

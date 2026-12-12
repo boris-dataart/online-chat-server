@@ -70,8 +70,8 @@ if (configuration.GetValue("Database:MigrateOnStartup", defaultValue: true))
 app.UseRequestBodyLimit();
 app.UseTrustedProxyHeaders();
 app.UseHubOriginGuard();
-app.UseAuthRateLimiting();
 app.UseAuthentication();
+app.UseAuthRateLimiting(); // after authentication: session-bound budgets key on the authenticated session (INV-98)
 app.UseAuthorization();
 app.UseCustomHeaderGuard();
 

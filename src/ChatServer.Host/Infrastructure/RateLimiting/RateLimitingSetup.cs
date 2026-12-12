@@ -1,8 +1,6 @@
 using ChatServer.Modules.Identity;
 using ChatServer.Shared.Errors;
 using ChatServer.Shared.Http;
-using System.Security.Cryptography;
-using System.Text;
 using Microsoft.Extensions.Options;
 
 namespace ChatServer.Host.Infrastructure.RateLimiting;
@@ -24,8 +22,9 @@ internal static class RateLimitingSetup
     }
 
     /// <summary>
-    /// Must run after <see cref="ForwardedHeadersSetup.UseTrustedProxyHeaders"/> (the client IP) and before authentication,
-    /// so a flood of unauthenticated requests is refused before any password is hashed.
+    /// Must run after <see cref="ForwardedHeadersSetup.UseTrustedProxyHeaders"/> (the client IP) and after authentication (the
+    /// session of the session-bound budgets), and before authorization and the endpoints, so a flood is refused before any
+    /// password is hashed.
     /// </summary>
     public static WebApplication UseAuthRateLimiting(this WebApplication app)
     {
@@ -70,19 +69,14 @@ internal static class RateLimitingSetup
     }
 
     /// <summary>
-    /// Password change and account delete need a session. Their budget is per session cookie (hashed, never stored raw), so
-    /// anonymous requests from a shared address spend only the address's own bucket, not a signed-in user's. A made-up cookie
-    /// only opens a bucket of its own: the request is refused 401 without hashing a password.
+    /// Password change and account delete need a session. Their budget is per authenticated session, so anonymous requests
+    /// from a shared address spend only the address's own bucket, not a signed-in user's. A cookie that names no live session
+    /// is anonymous too: it spends the address's bucket rather than opening one of its own, so made-up cookies can neither
+    /// evade the limit nor grow the limiter's memory (one entry per real session at most).
     /// </summary>
     private static string? SubjectFor(AuthEndpointGroup group, HttpContext context)
-    {
-        if (group is not (AuthEndpointGroup.PasswordChange or AuthEndpointGroup.AccountDelete)
-            || !context.Request.Cookies.TryGetValue(SessionAuthentication.CookieName, out var token)
-            || string.IsNullOrEmpty(token))
-        {
-            return null;
-        }
-
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(token)), 0, 8);
-    }
+        => group is AuthEndpointGroup.PasswordChange or AuthEndpointGroup.AccountDelete
+            && context.User.GetSessionId() is { } session
+                ? session.Value.ToString("N")
+                : null;
 }
